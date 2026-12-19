@@ -65,5 +65,6 @@ class TranslateActionTests(TestCase):
 
         response = self.client.post(self.translate_url, {"locales": [self.german.pk]})
 
-        self.assertEqual(response.status_code, 403)
+        # Wagtail admin answers PermissionDenied with a redirect to the dashboard
+        self.assertRedirects(response, reverse("wagtailadmin_home"))
         self.assertFalse(RecipePage.objects.filter(locale=self.german).exists())
