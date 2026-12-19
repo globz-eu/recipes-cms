@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from botocore.exceptions import ClientError, EndpointConnectionError
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
@@ -208,3 +209,47 @@ class BrokenImageTests(PictureApiTestCase):
         self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
         self.assertEqual(len(listed.data[0]["gallery"]), 1)
+
+    def test_s3_client_error_leaves_out_gallery_picture(self):
+        original = Image.get_rendition
+
+        def get_rendition(image, filter_spec):
+            if image.pk == self.broken_image.pk:
+                raise ClientError({"Error": {"Code": "403"}}, "GetObject")
+            return original(image, filter_spec)
+
+        with (
+            patch.object(Image, "get_rendition", get_rendition),
+            self.assertLogs("recipes.picture_serializers", "WARNING") as logs,
+        ):
+            detail = self.get_detail(self.recipe)
+            listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
+
+        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data[0]["gallery"]), 1)
+        self.assertIn(str(self.broken_image.pk), logs.output[0])
+
+    def test_s3_client_error_makes_main_picture_null(self):
+        error = ClientError({"Error": {"Code": "503"}}, "GetObject")
+
+        with patch.object(Image, "get_renditions", side_effect=error):
+            detail = self.get_detail(self.recipe)
+            listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
+
+        self.assertIsNone(detail["main_picture"])
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertIsNone(listed.data[0]["main_picture"])
+
+    def test_s3_connection_error_leaves_out_gallery_picture(self):
+        original = Image.get_rendition
+
+        def get_rendition(image, filter_spec):
+            if image.pk == self.broken_image.pk:
+                raise EndpointConnectionError(endpoint_url="https://s3.example")
+            return original(image, filter_spec)
+
+        with patch.object(Image, "get_rendition", get_rendition):
+            detail = self.get_detail(self.recipe)
+
+        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
