@@ -19,7 +19,12 @@ BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "hr", "blockq
 CONTENT_PATH_NAMESPACE = uuid.UUID("bdc70d8b-e7a2-4c2a-bf43-2a3e3fcbbe86")
 # Same ids on a page and its revisions, so Wagtail's revision diffs compare steps by id.
 BLOCK_ID_NAMESPACE = uuid.UUID("5d0f7a62-3c1e-4b8e-9a51-0c6e2f4d7b93")
-OLD_REFERENCES = Q(model_path="preparation") | Q(model_path__startswith="gallery.")
+# Wagtail records rich text references with model_path "preparation." (field name + ".").
+OLD_REFERENCES = (
+    Q(model_path="preparation")
+    | Q(model_path__startswith="preparation.")
+    | Q(model_path__startswith="gallery.")
+)
 STEP_REFERENCES = Q(model_path__startswith="steps.")
 
 

@@ -15,6 +15,8 @@ from recipes.models import RecipePage
 from recipes.tests.picture_fixtures import create_image
 
 BEFORE_STEPS = ("recipes", "0004_recipepage_steps")
+# Wagtail's namespace for ReferenceIndex.content_path_hash.
+CONTENT_PATH_NAMESPACE = uuid.UUID("bdc70d8b-e7a2-4c2a-bf43-2a3e3fcbbe86")
 
 
 def image_embed(image):
@@ -122,17 +124,26 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
             revision.save()
 
     def add_legacy_references(self, language_code, linked_page):
-        """Rows Wagtail recorded for preparation and gallery before the migration."""
+        """Rows Wagtail recorded for preparation and gallery, with its model and content paths."""
         recipe = self.recipes[language_code]
         image_type = ContentType.objects.get_for_model(self.plate)
+        gallery_picture = self.legacy_model(
+            "recipes", "RecipeGalleryPicture"
+        ).objects.get(page_id=recipe.pk, image_id=self.plate.pk)
         for model_path, content_path, target_type, target_id in (
             (
-                "preparation",
-                "preparation",
+                "preparation.",
+                "preparation.",
                 ContentType.objects.get_for_model(Page),
                 linked_page.pk,
             ),
-            ("gallery.item.image", "gallery.1.image", image_type, self.plate.pk),
+            ("preparation.", "preparation.", image_type, self.mix.pk),
+            (
+                "gallery.item.image",
+                f"gallery.{gallery_picture.pk}.image",
+                image_type,
+                self.plate.pk,
+            ),
         ):
             ReferenceIndex.objects.create(
                 content_type=ContentType.objects.get_for_model(RecipePage),
@@ -142,7 +153,7 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
                 to_object_id=str(target_id),
                 model_path=model_path,
                 content_path=content_path,
-                content_path_hash=uuid.uuid4(),
+                content_path_hash=uuid.uuid5(CONTENT_PATH_NAMESPACE, content_path),
             )
 
     def recipe(self, language_code):
@@ -258,6 +269,23 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
         )
 
         self.assertContains(response, "Pancakes")
+
+    def test_image_usage_and_delete_pages_open_after_legacy_references(self):
+        home = self.recipes["en"].get_parent()
+        self.set_legacy_content(
+            "en",
+            f'<p><a linktype="page" id="{home.pk}">Home</a></p>{image_embed(self.mix)}',
+            [(self.plate, "")],
+        )
+        self.add_legacy_references("en", home)
+        self.migrate_forward()
+        self.login()
+
+        for image in (self.mix, self.plate):
+            for view in ("wagtailimages:image_usage", "wagtailimages:delete"):
+                with self.subTest(image=image.title, view=view):
+                    response = self.client.get(reverse(view, args=[image.pk]))
+                    self.assertEqual(response.status_code, 200)
 
     def test_reverse_rebuilds_preparation_and_gallery(self):
         self.set_legacy_content(
