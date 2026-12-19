@@ -2,11 +2,7 @@ from django.test import TestCase
 from django.urls import reverse
 from wagtail.models import Locale
 from wagtail.test.utils import WagtailTestUtils
-from wagtail.test.utils.form_data import (
-    inline_formset,
-    nested_form_data,
-    querydict_from_html,
-)
+from wagtail.test.utils.form_data import querydict_from_html
 
 from home.models import HomePage
 from recipes.models import RecipeGalleryPicture, RecipePage
@@ -30,58 +26,22 @@ class PictureAdminTests(WagtailTestUtils, TestCase):
         html = response.content.decode()
         return querydict_from_html(html, form_id="page-edit-form").dict()
 
-    def publish(self, form):
-        response = self.client.post(
-            self.edit_url, {**form, "action-publish": "action-publish"}
-        )
+    def test_edit_view_shows_main_picture(self):
+        self.assertIn("main_picture", self.edit_form())
+
+    def test_publish_stores_main_picture(self):
+        form = {
+            **self.edit_form(),
+            "main_picture": create_image("dish").pk,
+            "steps-count": "0",
+            "action-publish": "action-publish",
+        }
+
+        response = self.client.post(self.edit_url, form)
+
         self.assertEqual(response.status_code, 302)
-        return RecipePage.objects.get(pk=self.recipe.pk)
-
-    def publish_pictures(self):
-        main, first, second = (create_image(t) for t in ("dish", "step-1", "step-2"))
-        form = self.edit_form()
-        form.update(
-            nested_form_data(
-                {
-                    "main_picture": main.pk,
-                    "gallery": inline_formset(
-                        [
-                            {"image": first.pk, "caption": "Mix"},
-                            {"image": second.pk, "caption": "Fry"},
-                        ]
-                    ),
-                }
-            )
-        )
-        return self.publish(form)
-
-    def test_edit_view_shows_main_picture_and_gallery(self):
-        form = self.edit_form()
-
-        self.assertIn("main_picture", form)
-        self.assertEqual(form["gallery-TOTAL_FORMS"], "0")
-        self.assertContains(self.client.get(self.edit_url), "Gallery")
-
-    def test_publish_stores_pictures_in_form_order(self):
-        page = self.publish_pictures()
-
+        page = RecipePage.objects.get(pk=self.recipe.pk)
         self.assertEqual(page.main_picture.title, "dish")
-        self.assertEqual(gallery_of(page), [("step-1", "Mix"), ("step-2", "Fry")])
-
-    def test_reorder_and_delete_gallery_entries(self):
-        self.publish_pictures()
-        form = self.edit_form()
-        form["gallery-0-ORDER"] = "2"
-        form["gallery-1-ORDER"] = "1"
-
-        page = self.publish(form)
-        self.assertEqual(gallery_of(page), [("step-2", "Fry"), ("step-1", "Mix")])
-
-        form = self.edit_form()
-        form["gallery-0-DELETE"] = "1"
-        page = self.publish(form)
-
-        self.assertEqual(gallery_of(page), [("step-1", "Mix")])
 
 
 class PictureTranslationTests(TestCase):

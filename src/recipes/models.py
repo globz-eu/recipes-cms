@@ -65,8 +65,7 @@ class RecipePage(Page):
             heading="Overview",
         ),
         InlinePanel("ingredients", label="Ingredients"),
-        FieldPanel("preparation"),
-        InlinePanel("gallery", label="Gallery"),
+        FieldPanel("steps"),
     ]
 
     api_fields = [
