@@ -80,6 +80,25 @@ class StepsKeepingPicturesTests(SimpleTestCase):
         with self.assertRaisesMessage(StepPicturesError, "1 step picture"):
             steps_keeping_pictures(current, [])
 
+    def test_empty_list_ignores_picture_slots_without_an_image(self):
+        current = [raw_step("a", "", ["a1"])]
+        current[0]["value"]["pictures"][0]["value"]["image"] = None
+
+        self.assertEqual(steps_keeping_pictures(current, []), [])
+
+    def test_picture_slots_without_an_image_are_dropped(self):
+        current = [
+            raw_step("a", "", [f"a{i}" for i in range(MAX_PICTURES_PER_STEP)]),
+            raw_step("b", "", ["b1", "b2"]),
+        ]
+        for picture in current[0]["value"]["pictures"][1:]:
+            picture["value"]["image"] = None
+        current[1]["value"]["pictures"][0]["value"]["image"] = None
+
+        steps = steps_keeping_pictures(current, ["A"])
+
+        self.assertEqual(picture_ids_of(steps[0]), ["a0", "b2"])
+
     def test_shrinking_past_the_picture_limit_is_rejected(self):
         current = [
             raw_step("a", "", [f"a{i}" for i in range(MAX_PICTURES_PER_STEP)]),

@@ -17,7 +17,12 @@ def _step(step_id: str, text: str, pictures: list[dict]) -> dict:
 
 
 def _pictures_of(step: dict) -> list[dict]:
-    return list(step["value"]["pictures"])
+    """The step's pictures with an image; empty admin picture slots are left out."""
+    return [
+        picture
+        for picture in step["value"]["pictures"]
+        if picture["value"].get("image") is not None
+    ]
 
 
 def steps_keeping_pictures(current_raw: Iterable[dict], texts: list[str]) -> list[dict]:
