@@ -38,6 +38,16 @@ class StepUploadTests(APITestCase):
             ],
         )
 
+    def test_preparation_is_rejected_with_a_hint_to_use_steps(self):
+        for preparation in ["<p>Mix.</p>", ""]:
+            with self.subTest(preparation=preparation):
+                response = self.upload({"preparation": preparation})
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                errors = response.data["recipes"][0]["translations"]["en"]
+                self.assertIn("steps", str(errors["preparation"]))
+                self.assertFalse(RecipePage.objects.exists())
+
     def test_image_embed_is_stripped_from_step_text(self):
         text = '<p>Mix.</p><embed embedtype="image" id="1" format="fullwidth" alt=""/>'
 

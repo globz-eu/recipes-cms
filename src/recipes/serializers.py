@@ -1,5 +1,7 @@
 import json
 from collections import Counter
+from collections.abc import Mapping
+from typing import Any
 
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
@@ -107,6 +109,14 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
         min_value=0, max_value=32767, required=False, allow_null=True, default=None
     )
     live = serializers.BooleanField(required=False, default=True)
+
+    def to_internal_value(self, data: object) -> dict[str, Any]:
+        # Checked here because field validation silently drops unknown keys.
+        if isinstance(data, Mapping) and "preparation" in data:
+            raise serializers.ValidationError(
+                {"preparation": ['No longer supported; use "steps": [{"text": ...}].']}
+            )
+        return super().to_internal_value(data)
 
     def validate(self, attrs: dict) -> dict:
         if not attrs.get("slug"):
