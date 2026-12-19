@@ -8,6 +8,7 @@ from django.core.management import call_command
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from wagtail.images.models import Image
 
 from recipes.importer import import_recipes
 from recipes.models import RecipePage
@@ -112,6 +113,31 @@ class StepPicturesImportTests(APITestCase):
         self.assertEqual(
             step_pictures_of(self.latest_page()),
             [[("step-1", "Mix"), ("step-2", "Fry")]],
+        )
+
+    def test_pictures_of_an_unpublished_draft_are_kept(self):
+        draft = self.latest_page()
+        draft.steps = step_blocks(
+            [
+                (
+                    "<p>Mix the batter.</p>",
+                    [
+                        (Image.objects.get(title="step-1"), "Mix"),
+                        (create_image("draft-only"), "Draft"),
+                    ],
+                ),
+                ("<p>Fry.</p>", [(Image.objects.get(title="step-2"), "Fry")]),
+            ]
+        )
+        draft.save_revision()
+
+        response = self.upload(UPDATE)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        revision = self.latest_page().get_latest_revision_as_object()
+        self.assertEqual(
+            step_pictures_of(revision),
+            [[("step-1", "Mix"), ("draft-only", "Draft")], [("step-2", "Fry")]],
         )
 
     def test_removing_steps_with_pictures_is_rejected(self):

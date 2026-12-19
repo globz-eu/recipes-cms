@@ -52,8 +52,11 @@ def _apply_fields(page: RecipePage, data: dict) -> None:
     page.slug = data["slug"]
     page.ingredients = [RecipeIngredient(**item) for item in data["ingredients"]]
     texts = [step["text"] for step in data["steps"]]
+    current = (
+        page.get_latest_revision_as_object() if page.has_unpublished_changes else page
+    )
     try:
-        page.steps = steps_keeping_pictures(page.steps.raw_data, texts)
+        page.steps = steps_keeping_pictures(current.steps.raw_data, texts)
     except StepPicturesError as error:
         code = page.locale.language_code
         raise RecipeImportError(
