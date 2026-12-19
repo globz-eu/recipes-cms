@@ -19,7 +19,8 @@
 ### Failed when
 - Signed-out user or user without a mapped role requests a picture URL → gets the image (must stay 401/403 as today)
 - Re-importing a recipe through `import_recipes` or the bulk upload API → its main picture or gallery is removed or changed
-- Deleting an image in the Wagtail image library → recipe pages or the API break (main picture becomes empty, gallery entry disappears or is skipped)
+- Deleting an image in the Wagtail image library → recipe pages or the API break (expected instead: the main picture becomes empty and the gallery entry disappears)
+- An image whose original file is missing or unreadable in S3 → the recipe list or detail API fails (expected instead: that picture is left out)
 - The recipe list API runs one or more extra queries per recipe for its pictures
 - Existing recipes without pictures look different or broken in the frontend
 - Bulk upload payloads that worked before are rejected
@@ -37,13 +38,16 @@
 - [recipes-cms: src/recipes/models.py](../../src/recipes/models.py) – `RecipePage` gets an optional main image field and an orderable gallery child model (image + caption); admin panels for both
 - [recipes-cms: src/recipes/migrations/](../../src/recipes/migrations/) – new migration for the fields and gallery model
 - [recipes-cms: src/recipes/serializers.py](../../src/recipes/serializers.py) – `RecipeSerializer` adds the main picture (thumbnail URL, large URL, alt) and gallery (large URL, alt, caption)
+- [recipes-cms: src/recipes/picture_serializers.py](../../src/recipes/picture_serializers.py) – new: rendition specs and the picture serializers (keeps `serializers.py` under 200 lines)
 - [recipes-cms: src/recipes/views.py](../../src/recipes/views.py) – `RecipeViewSet` queryset prefetches images, gallery and renditions
+- [recipes-cms: src/recipe_cms/settings/base.py](../../src/recipe_cms/settings/base.py) – enables `wagtail.contrib.simple_translation` for the admin Translate action (decided during planning)
+- [recipes-cms: src/home/migrations/0006_grant_submit_translation.py](../../src/home/migrations/0006_grant_submit_translation.py) – new: grants `submit_translation` to Editors and Moderators
 - [recipes-cms: README.md](../../README.md) – document the new API fields if the API is documented there
 - [recipes-frontend: src/api/recipes.ts](https://github.com/globz-eu/recipes-frontend/blob/main/src/api/recipes.ts) – `Recipe` type gets the picture fields
 - [recipes-frontend: src/components/RecipeList.tsx](https://github.com/globz-eu/recipes-frontend/blob/main/src/components/RecipeList.tsx) – thumbnail per recipe
 - [recipes-frontend: src/components/RecipeDetail.tsx](https://github.com/globz-eu/recipes-frontend/blob/main/src/components/RecipeDetail.tsx) – main picture and gallery section
 - [recipes-frontend: src/App.css](https://github.com/globz-eu/recipes-frontend/blob/main/src/App.css) – thumbnail, main picture and gallery styles
-- [recipes-frontend: tests/unit/support/fixtures.ts](https://github.com/globz-eu/recipes-frontend/blob/main/tests/unit/support/fixtures.ts) – recipe fixtures get the new fields
+- [recipes-frontend: src/components/RecipeGallery.tsx](https://github.com/globz-eu/recipes-frontend/blob/main/src/components/RecipeGallery.tsx) – new: gallery section
 - [recipes-frontend: tests/e2e/fixtures.ts](https://github.com/globz-eu/recipes-frontend/blob/main/tests/e2e/fixtures.ts) – recipe fixtures get the new fields
 
 ### Affects
