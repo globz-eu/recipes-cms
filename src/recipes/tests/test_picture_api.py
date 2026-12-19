@@ -1,11 +1,13 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.db import connection
-from django.test.utils import CaptureQueriesContext
+from django.test.utils import CaptureQueriesContext, override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
-from wagtail.images.models import Image, Rendition
+from wagtail.images.models import Image, Rendition, SourceImageIOError
 
 from home.models import HomePage
 from recipes.models import RecipeGalleryPicture, RecipePage
@@ -13,6 +15,10 @@ from recipes.picture_serializers import LARGE_FILTER_SPEC, THUMBNAIL_FILTER_SPEC
 from recipes.tests.picture_fixtures import create_image, create_recipe_with_pictures
 
 User = get_user_model()
+
+WITHOUT_RENDITION_CACHE = {
+    "default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
+}
 
 
 class PictureApiTestCase(APITestCase):
@@ -148,8 +154,11 @@ class PictureAltTextTests(PictureApiTestCase):
 
 class PictureQueryCountTests(PictureApiTestCase):
     def count_queries(self, url: str, params: dict) -> int:
-        self.client.get(url, params)  # warms the renditions
-        with CaptureQueriesContext(connection) as queries:
+        self.client.get(url, params)  # creates the renditions
+        with (
+            override_settings(CACHES=WITHOUT_RENDITION_CACHE),
+            CaptureQueriesContext(connection) as queries,
+        ):
             response = self.client.get(url, params)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return len(queries)
@@ -167,3 +176,35 @@ class PictureQueryCountTests(PictureApiTestCase):
         after = [self.count_queries(url, params) for url, params in urls]
 
         self.assertEqual(before, after)
+
+
+class BrokenImageTests(PictureApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.recipe = create_recipe_with_pictures()
+        self.broken_image = self.recipe.gallery.first().image
+
+    def test_unreadable_main_picture_becomes_null(self):
+        with patch.object(Image, "get_renditions", side_effect=SourceImageIOError()):
+            detail = self.get_detail(self.recipe)
+            listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
+
+        self.assertIsNone(detail["main_picture"])
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertIsNone(listed.data[0]["main_picture"])
+
+    def test_gallery_leaves_out_pictures_with_unreadable_image(self):
+        original = Image.get_rendition
+
+        def get_rendition(image, filter_spec):
+            if image.pk == self.broken_image.pk:
+                raise SourceImageIOError()
+            return original(image, filter_spec)
+
+        with patch.object(Image, "get_rendition", get_rendition):
+            detail = self.get_detail(self.recipe)
+            listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
+
+        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data[0]["gallery"]), 1)
