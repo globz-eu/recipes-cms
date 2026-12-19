@@ -71,7 +71,7 @@ class RecipePage(Page):
     api_fields = [
         "title",
         "ingredients",
-        "preparation",
+        "steps",
         "preparation_time",
         "cooking_time",
         "number_of_people",
