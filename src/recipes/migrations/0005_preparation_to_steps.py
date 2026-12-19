@@ -1,0 +1,376 @@
+"""Convert RecipePage preparation and gallery into steps: pages, revisions, references.
+
+`preparation_to_steps` needs only BeautifulSoup, so one-off scripts can reuse the
+rule via `importlib.import_module("recipes.migrations.0005_preparation_to_steps")`.
+"""
+
+import json
+import uuid
+from collections import defaultdict
+
+from bs4 import BeautifulSoup, NavigableString, Tag
+from django.db import migrations
+from django.db.models import Q
+
+LIST_TAGS = {"ol", "ul"}
+BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "hr", "blockquote"}
+# Wagtail's namespace for ReferenceIndex.content_path_hash (_get_content_path_hash).
+CONTENT_PATH_NAMESPACE = uuid.UUID("bdc70d8b-e7a2-4c2a-bf43-2a3e3fcbbe86")
+OLD_REFERENCES = Q(model_path="preparation") | Q(model_path__startswith="gallery.")
+STEP_REFERENCES = Q(model_path__startswith="steps.")
+
+
+def preparation_to_steps(html):
+    """Steps as (text, embedded image ids): one per top-level list item and per run of other blocks."""
+    steps = []
+    run = []
+    for node in list(BeautifulSoup(html, "html.parser").contents):
+        if isinstance(node, Tag) and node.name in LIST_TAGS:
+            steps.extend(_run_step(run))
+            run = []
+            steps.extend(
+                _list_item_step(item) for item in node.find_all("li", recursive=False)
+            )
+        else:
+            run.append(node)
+    steps.extend(_run_step(run))
+    return steps
+
+
+def _run_step(nodes):
+    kept, image_ids = _pop_image_embeds(nodes)
+    if not _has_text(kept):
+        return [("", image_ids)] if image_ids else []
+    return [("".join(_html(node) for node in kept if not _is_blank(node)), image_ids)]
+
+
+def _list_item_step(item):
+    kept, image_ids = _pop_image_embeds(list(item.contents))
+    parts = []
+    inline = []
+    for node in kept:
+        if isinstance(node, Tag) and node.name in BLOCK_TAGS:
+            parts.extend([_paragraph(inline), _html(node)])
+            inline = []
+        else:
+            inline.append(node)
+    parts.append(_paragraph(inline))
+    return "".join(parts), image_ids
+
+
+def _paragraph(nodes):
+    content = "".join(_html(node) for node in nodes).strip()
+    return f"<p>{content}</p>" if content else ""
+
+
+def _pop_image_embeds(nodes):
+    kept = []
+    image_ids = []
+    for node in nodes:
+        if _is_image_embed(node):
+            image_ids.extend(_embedded_image_id(node))
+            continue
+        if isinstance(node, Tag):
+            for embed in node.find_all(_is_image_embed):
+                image_ids.extend(_embedded_image_id(embed))
+                embed.decompose()
+        kept.append(node)
+    return kept, image_ids
+
+
+def _is_image_embed(node):
+    return isinstance(node, Tag) and (
+        node.name == "embed" and node.get("embedtype") == "image"
+    )
+
+
+def _embedded_image_id(embed):
+    image_id = str(embed.get("id", ""))
+    return [int(image_id)] if image_id.isdigit() else []
+
+
+def _html(node):
+    return node.decode() if isinstance(node, Tag) else node.output_ready()
+
+
+def _is_blank(node):
+    return isinstance(node, NavigableString) and not node.strip()
+
+
+def _has_text(nodes):
+    return any(
+        (node.get_text() if isinstance(node, Tag) else str(node)).strip()
+        for node in nodes
+    )
+
+
+def _raw_steps(steps):
+    """StreamField JSON of (text, [(image id, caption)]) steps, with fresh block ids."""
+    return [
+        {
+            "type": "step",
+            "value": {
+                "text": text,
+                "pictures": [
+                    {
+                        "type": "item",
+                        "value": {"image": image_id, "caption": caption},
+                        "id": str(uuid.uuid4()),
+                    }
+                    for image_id, caption in pictures
+                ],
+            },
+            "id": str(uuid.uuid4()),
+        }
+        for text, pictures in steps
+    ]
+
+
+def _converted_steps(prepared, gallery, existing_image_ids):
+    steps = [
+        (
+            text,
+            [
+                (image_id, "")
+                for image_id in image_ids
+                if image_id in existing_image_ids
+            ],
+        )
+        for text, image_ids in prepared
+    ]
+    gallery_pictures = [
+        picture for picture in gallery if picture[0] in existing_image_ids
+    ]
+    if not gallery_pictures:
+        return steps
+    if not steps:
+        return [("", gallery_pictures)]
+    last_text, last_pictures = steps[-1]
+    return [*steps[:-1], (last_text, last_pictures + gallery_pictures)]
+
+
+def _recipe_content_types(apps):
+    content_type_model = apps.get_model("contenttypes", "ContentType")
+    recipe = content_type_model.objects.get(app_label="recipes", model="recipepage")
+    page = content_type_model.objects.get(app_label="wagtailcore", model="page")
+    return recipe, page
+
+
+def forward(apps, schema_editor):
+    recipe_page_model = apps.get_model("recipes", "RecipePage")
+    if not recipe_page_model.objects.exists():
+        return
+    recipe_type, page_type = _recipe_content_types(apps)
+    revision_model = apps.get_model("wagtailcore", "Revision")
+
+    gallery = defaultdict(list)
+    for page_id, image_id, caption in (
+        apps.get_model("recipes", "RecipeGalleryPicture")
+        .objects.order_by("page_id", "sort_order", "pk")
+        .values_list("page_id", "image_id", "caption")
+    ):
+        gallery[page_id].append((image_id, caption))
+    pages = [
+        (page_id, preparation_to_steps(preparation or ""), gallery[page_id])
+        for page_id, preparation in recipe_page_model.objects.values_list(
+            "pk", "preparation"
+        )
+    ]
+    revisions = [
+        (
+            revision,
+            preparation_to_steps(revision.content.get("preparation") or ""),
+            [
+                (picture["image"], picture.get("caption", ""))
+                for picture in revision.content.get("gallery", [])
+            ],
+        )
+        for revision in revision_model.objects.filter(content_type=recipe_type)
+    ]
+    existing_image_ids = _existing_image_ids(apps, [*pages, *revisions])
+
+    steps_field = recipe_page_model._meta.get_field("steps")
+    references = apps.get_model("wagtailcore", "ReferenceIndex")
+    references.objects.filter(
+        OLD_REFERENCES | STEP_REFERENCES, content_type=recipe_type
+    ).delete()
+    apps.get_model("recipes", "RecipeGalleryPicture").objects.all().delete()
+    for page_id, prepared, pictures in pages:
+        raw = _raw_steps(_converted_steps(prepared, pictures, existing_image_ids))
+        recipe_page_model.objects.filter(pk=page_id).update(steps=raw, preparation="")
+        _index_step_references(
+            apps,
+            steps_field,
+            raw,
+            {
+                "content_type": recipe_type,
+                "base_content_type": page_type,
+                "object_id": str(page_id),
+            },
+        )
+    for revision, prepared, pictures in revisions:
+        raw = _raw_steps(_converted_steps(prepared, pictures, existing_image_ids))
+        content = {
+            key: value
+            for key, value in revision.content.items()
+            if key not in {"preparation", "gallery"}
+        }
+        revision.content = {**content, "steps": json.dumps(raw)}
+        revision.save(update_fields=["content"])
+
+
+def _existing_image_ids(apps, conversions):
+    image_ids = {
+        image_id
+        for _, prepared, gallery in conversions
+        for image_id in [
+            *(image_id for _, ids in prepared for image_id in ids),
+            *(image_id for image_id, _ in gallery),
+        ]
+    }
+    image_model = apps.get_model("wagtailimages", "Image")
+    return set(image_model.objects.in_bulk(image_ids))
+
+
+def _index_step_references(apps, steps_field, raw, source):
+    """Mirror ReferenceIndex.create_or_update_for_object for the steps field."""
+    references = apps.get_model("wagtailcore", "ReferenceIndex")
+    content_type_model = apps.get_model("contenttypes", "ContentType")
+    found = set(steps_field.extract_references(steps_field.to_python(raw)))
+    references.objects.bulk_create(
+        [
+            references(
+                **source,
+                to_content_type=content_type_model.objects.get_by_natural_key(
+                    *_base_model_key(to_model)
+                ),
+                to_object_id=to_object_id,
+                model_path=f"steps.{model_path}",
+                content_path=f"steps.{content_path}",
+                content_path_hash=uuid.uuid5(
+                    CONTENT_PATH_NAMESPACE, f"steps.{content_path}"
+                ),
+            )
+            for to_model, to_object_id, model_path, content_path in found
+        ]
+    )
+
+
+def _base_model_key(model):
+    parents = model._meta.get_parent_list()
+    base = parents[-1] if parents else model
+    return base._meta.app_label, base._meta.model_name
+
+
+def reverse(apps, schema_editor):
+    recipe_page_model = apps.get_model("recipes", "RecipePage")
+    if not recipe_page_model.objects.exists():
+        return
+    recipe_type, _ = _recipe_content_types(apps)
+    gallery_model = apps.get_model("recipes", "RecipeGalleryPicture")
+    revision_model = apps.get_model("wagtailcore", "Revision")
+    pages = [
+        (page_id, list(steps.raw_data))
+        for page_id, steps in recipe_page_model.objects.values_list("pk", "steps")
+    ]
+    revisions = [
+        (revision, _revision_raw_steps(revision.content))
+        for revision in revision_model.objects.filter(content_type=recipe_type)
+    ]
+    image_model = apps.get_model("wagtailimages", "Image")
+    existing_image_ids = set(
+        image_model.objects.in_bulk(
+            {
+                image_id
+                for _, raw in [*pages, *revisions]
+                for image_id, _ in _step_pictures(raw)
+            }
+        )
+    )
+
+    for page_id, raw in pages:
+        recipe_page_model.objects.filter(pk=page_id).update(
+            preparation=_steps_to_preparation(raw), steps=[]
+        )
+        gallery_model.objects.filter(page_id=page_id).delete()
+        gallery_model.objects.bulk_create(
+            gallery_model(
+                page_id=page_id, image_id=image_id, caption=caption, sort_order=order
+            )
+            for order, (image_id, caption) in enumerate(
+                _existing_pictures(raw, existing_image_ids)
+            )
+        )
+    for revision, raw in revisions:
+        content = {
+            key: value for key, value in revision.content.items() if key != "steps"
+        }
+        revision.content = {
+            **content,
+            "preparation": _steps_to_preparation(raw),
+            "gallery": [
+                {
+                    "pk": None,
+                    "sort_order": order,
+                    "page": int(revision.object_id),
+                    "image": image_id,
+                    "caption": caption,
+                }
+                for order, (image_id, caption) in enumerate(
+                    _existing_pictures(raw, existing_image_ids)
+                )
+            ],
+        }
+        revision.save(update_fields=["content"])
+    apps.get_model("wagtailcore", "ReferenceIndex").objects.filter(
+        STEP_REFERENCES, content_type=recipe_type
+    ).delete()
+
+
+def _revision_raw_steps(content):
+    steps = content.get("steps") or "[]"
+    return json.loads(steps) if isinstance(steps, str) else steps
+
+
+def _step_pictures(raw):
+    return [
+        (picture["value"].get("image"), picture["value"].get("caption", ""))
+        for step in raw
+        for picture in step["value"].get("pictures", [])
+    ]
+
+
+def _existing_pictures(raw, existing_image_ids):
+    return [
+        picture for picture in _step_pictures(raw) if picture[0] in existing_image_ids
+    ]
+
+
+def _steps_to_preparation(raw):
+    items = [
+        _unwrap_single_paragraph(text)
+        for text in (step["value"].get("text") or "" for step in raw)
+        if text.strip()
+    ]
+    return f"<ol>{''.join(f'<li>{item}</li>' for item in items)}</ol>" if items else ""
+
+
+def _unwrap_single_paragraph(text):
+    nodes = [
+        node
+        for node in BeautifulSoup(text, "html.parser").contents
+        if not _is_blank(node)
+    ]
+    if len(nodes) == 1 and isinstance(nodes[0], Tag) and nodes[0].name == "p":
+        return nodes[0].decode_contents()
+    return text
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("recipes", "0004_recipepage_steps"),
+        ("wagtailcore", "0098_apitoken"),
+        ("wagtailimages", "0027_image_description"),
+    ]
+
+    operations = [migrations.RunPython(forward, reverse)]
