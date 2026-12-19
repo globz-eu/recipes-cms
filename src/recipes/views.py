@@ -1,6 +1,6 @@
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action
@@ -8,19 +8,23 @@ from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
+from wagtail.images import get_image_model
 from wagtail.models import Locale
 
 from home.locales import get_requested_locale
 from home.permissions import IsEditorOrAdmin
 
 from .importer import RecipeImportError, import_recipes
-from .models import RecipePage
+from .models import RecipeGalleryPicture, RecipePage
+from .picture_serializers import LARGE_FILTER_SPEC, THUMBNAIL_FILTER_SPEC
 from .serializers import (
     BulkUploadSerializer,
     RecipeSerializer,
     check_body_size,
     load_json_upload,
 )
+
+_images = get_image_model().objects
 
 
 class RecipeViewSet(ReadOnlyModelViewSet):
@@ -29,7 +33,24 @@ class RecipeViewSet(ReadOnlyModelViewSet):
         RecipePage.objects.live()
         .order_by("title")
         .select_related("locale")
-        .prefetch_related("ingredients")
+        .prefetch_related(
+            "ingredients",
+            Prefetch(
+                "main_picture",
+                queryset=_images.prefetch_renditions(
+                    THUMBNAIL_FILTER_SPEC, LARGE_FILTER_SPEC
+                ),
+            ),
+            Prefetch(
+                "gallery",
+                queryset=RecipeGalleryPicture.objects.prefetch_related(
+                    Prefetch(
+                        "image",
+                        queryset=_images.prefetch_renditions(LARGE_FILTER_SPEC),
+                    )
+                ),
+            ),
+        )
     )
     authentication_classes = [SessionAuthentication]
     permission_classes = [IsEditorOrAdmin]

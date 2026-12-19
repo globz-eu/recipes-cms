@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     "wagtail.embeds",
     "wagtail.sites",
     "wagtail.locales",
+    "wagtail.contrib.simple_translation",
     "oidc_auth.apps.CustomUsersAppConfig",
     "wagtail.snippets",
     "wagtail.documents",
