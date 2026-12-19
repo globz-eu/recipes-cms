@@ -66,7 +66,7 @@ recipes-cms, Translate action:
 11. A Moderators user sees the same button.
 12. POST to `simple_translation:submit_page_translation` with `locales=[de]` as an Editors user creates a German draft.
 13. That draft has the same `translation_key`, main picture, gallery images and captions as the source.
-14. A user without the permission (no mapped group, not superuser) gets 403 from that view.
+14. A user without the permission (no mapped group, not superuser) is refused by that view: Wagtail redirects to the admin dashboard with an error (403 only for XHR), and no translation is created.
 15. After `migrate`, the Editors and Moderators groups hold `simple_translation.submit_translation`.
 16. The data migration reverses cleanly (permission removed from both groups).
 
