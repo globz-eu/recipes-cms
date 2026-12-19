@@ -45,9 +45,9 @@ class PictureFieldsTests(PictureApiTestCase):
         )
 
     def test_gallery_lists_pictures_in_sort_order(self):
-        reordered = list(reversed(self.recipe.gallery.all()))
-        self.recipe.gallery.set(reordered)
-        self.recipe.save()
+        for sort_order, picture in enumerate(reversed(self.recipe.gallery.all())):
+            picture.sort_order = sort_order
+            picture.save()
 
         gallery = self.get_detail(self.recipe)["gallery"]
 

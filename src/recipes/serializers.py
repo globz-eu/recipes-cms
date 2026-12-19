@@ -10,6 +10,7 @@ from wagtail.admin.rich_text.converters.editor_html import EditorHTMLConverter
 from wagtail.rich_text import expand_db_html
 
 from .models import RecipeIngredient, RecipePage
+from .picture_serializers import GalleryPictureSerializer, MainPictureField
 
 MAX_UPLOAD_SIZE = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
 MAX_RECIPES_PER_UPLOAD = 500
@@ -47,6 +48,8 @@ class RecipeSerializer(serializers.ModelSerializer):
     ingredients = RecipeIngredientSerializer(many=True, read_only=True)
     preparation = RichTextField(read_only=True)
     locale = serializers.CharField(source="locale.language_code", read_only=True)
+    main_picture = MainPictureField(read_only=True)
+    gallery = GalleryPictureSerializer(many=True, read_only=True)
 
     class Meta:
         model = RecipePage
@@ -61,6 +64,8 @@ class RecipeSerializer(serializers.ModelSerializer):
             "preparation_time",
             "cooking_time",
             "number_of_people",
+            "main_picture",
+            "gallery",
         ]
 
 
