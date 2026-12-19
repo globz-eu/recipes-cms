@@ -81,6 +81,34 @@ class PreparationToStepsTests(SimpleTestCase):
 
         self.assertEqual(steps, [(f"<p>Watch.</p>{video}", [])])
 
+    def test_run_with_only_a_media_embed_becomes_a_step(self):
+        video = '<embed embedtype="media" url="https://youtu.be/x"/>'
+
+        steps = preparation_to_steps(f"<ol><li>A</li></ol>{video}")
+
+        self.assertEqual(steps, [("<p>A</p>", []), (video, [])])
+
+    def test_run_with_only_a_rule_becomes_a_step(self):
+        steps = preparation_to_steps("<p>A</p><hr/><ol><li>B</li></ol><hr/>")
+
+        self.assertEqual(
+            steps, [("<p>A</p><hr/>", []), ("<p>B</p>", []), ("<hr/>", [])]
+        )
+
+    def test_stray_content_in_a_list_becomes_its_own_step(self):
+        steps = preparation_to_steps(
+            f"<ol>Prepare <b>first</b>\n<li>Mix.</li>\n{image_embed(5)}</ol>"
+        )
+
+        self.assertEqual(
+            steps,
+            [
+                ("<p>Prepare <b>first</b></p>", []),
+                ("<p>Mix.</p>", []),
+                ("", [5]),
+            ],
+        )
+
     def test_no_list_item_is_dropped_beyond_the_step_limit(self):
         items = "".join(f"<li>Step {number}</li>" for number in range(60))
 

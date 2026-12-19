@@ -28,9 +28,7 @@ def preparation_to_steps(html):
         if isinstance(node, Tag) and node.name in LIST_TAGS:
             steps.extend(_run_step(run))
             run = []
-            steps.extend(
-                _list_item_step(item) for item in node.find_all("li", recursive=False)
-            )
+            steps.extend(_list_steps(node))
         else:
             run.append(node)
     steps.extend(_run_step(run))
@@ -39,13 +37,33 @@ def preparation_to_steps(html):
 
 def _run_step(nodes):
     kept, image_ids = _pop_image_embeds(nodes)
-    if not _has_text(kept):
-        return [("", image_ids)] if image_ids else []
-    return [("".join(_html(node) for node in kept if not _is_blank(node)), image_ids)]
+    content = [node for node in kept if _has_content(node)]
+    if not content and not image_ids:
+        return []
+    return [("".join(_html(node) for node in content), image_ids)]
 
 
-def _list_item_step(item):
-    kept, image_ids = _pop_image_embeds(list(item.contents))
+def _list_steps(list_tag):
+    """One step per item; content between items becomes a step of its own."""
+    steps = []
+    stray = []
+    for node in list(list_tag.contents):
+        if isinstance(node, Tag) and node.name == "li":
+            steps.extend(_stray_step(stray))
+            stray = []
+            steps.append(_item_step(list(node.contents)))
+        else:
+            stray.append(node)
+    steps.extend(_stray_step(stray))
+    return steps
+
+
+def _stray_step(nodes):
+    return [_item_step(nodes)] if any(_has_content(node) for node in nodes) else []
+
+
+def _item_step(nodes):
+    kept, image_ids = _pop_image_embeds(nodes)
     parts = []
     inline = []
     for node in kept:
@@ -97,11 +115,13 @@ def _is_blank(node):
     return isinstance(node, NavigableString) and not node.strip()
 
 
-def _has_text(nodes):
-    return any(
-        (node.get_text() if isinstance(node, Tag) else str(node)).strip()
-        for node in nodes
-    )
+def _has_content(node):
+    """False only for whitespace and for non-void tags left without text or child tags."""
+    if isinstance(node, Tag):
+        return bool(
+            node.can_be_empty_element or node.find(True) or node.get_text().strip()
+        )
+    return bool(node.strip())
 
 
 def _raw_steps(steps):
