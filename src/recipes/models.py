@@ -14,8 +14,16 @@ class RecipePage(Page):
         blank=True, null=True, help_text="Cooking time in minutes"
     )
     number_of_people = models.PositiveSmallIntegerField(blank=True, null=True)
+    main_picture = models.ForeignKey(
+        "wagtailimages.Image",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     content_panels = Page.content_panels + [
+        FieldPanel("main_picture"),
         MultiFieldPanel(
             [
                 FieldPanel("number_of_people"),
@@ -26,6 +34,7 @@ class RecipePage(Page):
         ),
         InlinePanel("ingredients", label="Ingredients"),
         FieldPanel("preparation"),
+        InlinePanel("gallery", label="Gallery"),
     ]
 
     api_fields = [
@@ -58,3 +67,16 @@ class RecipeIngredient(Orderable):
     def __str__(self) -> str:
         quantity = f"{self.quantity.normalize():f}" if self.quantity else ""
         return " ".join(part for part in (quantity, self.unit, self.name) if part)
+
+
+class RecipeGalleryPicture(Orderable):
+    page = ParentalKey(RecipePage, on_delete=models.CASCADE, related_name="gallery")
+    image = models.ForeignKey(
+        "wagtailimages.Image", on_delete=models.CASCADE, related_name="+"
+    )
+    caption = models.CharField(max_length=255, blank=True)
+
+    panels = [
+        FieldPanel("image"),
+        FieldPanel("caption"),
+    ]
