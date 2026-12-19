@@ -247,14 +247,10 @@ def forward(apps, schema_editor):
         if len(raw) > MAX_STEPS:
             over_step_limit.add(page_id)
         recipe_page_model.objects.filter(pk=page_id).update(steps=raw, preparation="")
-        _index_step_references(
+        _index_references(
             apps,
-            raw,
-            {
-                "content_type_id": recipe_type_id,
-                "base_content_type_id": page_type_id,
-                "object_id": str(page_id),
-            },
+            _step_references(raw),
+            _page_source(recipe_type_id, page_type_id, page_id),
         )
     for revision, prepared, pictures in revisions:
         raw = _raw_steps(
@@ -290,8 +286,16 @@ def _existing_image_ids(apps, conversions):
     return set(image_model.objects.in_bulk(image_ids))
 
 
-def _index_step_references(apps, raw, source):
-    """Mirror ReferenceIndex.create_or_update_for_object for the steps field."""
+def _page_source(recipe_type_id, page_type_id, page_id):
+    return {
+        "content_type_id": recipe_type_id,
+        "base_content_type_id": page_type_id,
+        "object_id": str(page_id),
+    }
+
+
+def _index_references(apps, found, source):
+    """Mirror ReferenceIndex.create_or_update_for_object for the found references."""
     references = apps.get_model("wagtailcore", "ReferenceIndex")
     content_type_model = apps.get_model("contenttypes", "ContentType")
     references.objects.bulk_create(
@@ -306,9 +310,7 @@ def _index_step_references(apps, raw, source):
                 content_path=content_path,
                 content_path_hash=uuid.uuid5(CONTENT_PATH_NAMESPACE, content_path),
             )
-            for to_model_key, to_object_id, model_path, content_path in set(
-                _step_references(raw)
-            )
+            for to_model_key, to_object_id, model_path, content_path in set(found)
         ]
     )
 
@@ -330,6 +332,26 @@ def _step_references(raw):
             )
 
 
+def _legacy_references(preparation, gallery):
+    """Like _step_references, for the preparation field and the gallery's (pk, image id)."""
+    for model, object_id, model_path, content_path in extract_references_from_rich_text(
+        preparation
+    ):
+        yield (
+            _base_model_key(model),
+            str(object_id),
+            f"preparation.{model_path}",
+            f"preparation.{content_path}",
+        )
+    for picture_id, image_id in gallery:
+        yield (
+            ("wagtailimages", "image"),
+            str(image_id),
+            "gallery.item.image",
+            f"gallery.{picture_id}.image",
+        )
+
+
 def _base_model_key(model):
     parents = model._meta.get_parent_list()
     base = parents[-1] if parents else model
@@ -340,7 +362,7 @@ def reverse(apps, schema_editor):
     recipe_page_model = apps.get_model("recipes", "RecipePage")
     if not recipe_page_model.objects.exists():
         return
-    recipe_type_id, _ = _recipe_content_type_ids(apps)
+    recipe_type_id, page_type_id = _recipe_content_type_ids(apps)
     gallery_model = apps.get_model("recipes", "RecipeGalleryPicture")
     revision_model = apps.get_model("wagtailcore", "Revision")
     pages = [
@@ -362,9 +384,13 @@ def reverse(apps, schema_editor):
         )
     )
 
+    apps.get_model("wagtailcore", "ReferenceIndex").objects.filter(
+        OLD_REFERENCES | STEP_REFERENCES, content_type_id=recipe_type_id
+    ).delete()
     for page_id, raw in pages:
+        preparation = _steps_to_preparation(raw)
         recipe_page_model.objects.filter(pk=page_id).update(
-            preparation=_steps_to_preparation(raw), steps=[]
+            preparation=preparation, steps=[]
         )
         gallery_model.objects.filter(page_id=page_id).delete()
         gallery_model.objects.bulk_create(
@@ -374,6 +400,16 @@ def reverse(apps, schema_editor):
             for order, (image_id, caption) in enumerate(
                 _existing_pictures(raw, existing_image_ids)
             )
+        )
+        _index_references(
+            apps,
+            _legacy_references(
+                preparation,
+                gallery_model.objects.filter(page_id=page_id).values_list(
+                    "pk", "image_id"
+                ),
+            ),
+            _page_source(recipe_type_id, page_type_id, page_id),
         )
     for revision, raw in revisions:
         content = {
@@ -396,9 +432,6 @@ def reverse(apps, schema_editor):
             ],
         }
         revision.save(update_fields=["content"])
-    apps.get_model("wagtailcore", "ReferenceIndex").objects.filter(
-        STEP_REFERENCES, content_type_id=recipe_type_id
-    ).delete()
 
 
 def _revision_raw_steps(content):

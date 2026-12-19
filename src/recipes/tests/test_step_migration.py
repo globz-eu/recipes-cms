@@ -348,3 +348,55 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
                 [(p["image"], p["caption"]) for p in revision.content["gallery"]],
                 expected_gallery,
             )
+
+    def test_reverse_indexes_preparation_and_gallery_at_wagtails_paths(self):
+        home = self.recipes["en"].get_parent()
+        self.set_legacy_content(
+            "en",
+            f'<p><a linktype="page" id="{home.pk}">Home</a></p>{image_embed(self.mix)}',
+            [(self.plate, "")],
+        )
+        self.migrate_forward()
+
+        self.migrate_back(BEFORE_STEPS_FIELD)
+
+        page_id = self.recipes["en"].pk
+        gallery_pks = dict(
+            self.legacy_model("recipes", "RecipeGalleryPicture")
+            .objects.filter(page_id=page_id)
+            .values_list("image_id", "pk")
+        )
+        image_type = ContentType.objects.get_for_model(self.plate).pk
+        expected = {
+            (
+                ContentType.objects.get_for_model(Page).pk,
+                str(home.pk),
+                "preparation.",
+                "preparation.",
+            ),
+            *(
+                (
+                    image_type,
+                    str(image.pk),
+                    "gallery.item.image",
+                    f"gallery.{gallery_pks[image.pk]}.image",
+                )
+                for image in (self.mix, self.plate)
+            ),
+        }
+        self.assertEqual(
+            set(
+                ReferenceIndex.objects.filter(
+                    content_type=ContentType.objects.get_for_model(RecipePage),
+                    base_content_type=ContentType.objects.get_for_model(Page),
+                    object_id=str(page_id),
+                ).values_list(
+                    "to_content_type",
+                    "to_object_id",
+                    "model_path",
+                    "content_path",
+                    "content_path_hash",
+                )
+            ),
+            {(*row, uuid.uuid5(CONTENT_PATH_NAMESPACE, row[3])) for row in expected},
+        )
