@@ -5,7 +5,10 @@ from django.urls import reverse
 from wagtail.models import Locale
 
 from recipes.models import RecipePage
-from recipes.tests.picture_fixtures import create_recipe_with_pictures, gallery_of
+from recipes.tests.picture_fixtures import (
+    create_recipe_with_pictures,
+    step_pictures_of,
+)
 
 User = get_user_model()
 
@@ -52,7 +55,11 @@ class TranslateActionTests(TestCase):
         self.assertFalse(german.live)
         self.assertEqual(german.translation_key, self.recipe.translation_key)
         self.assertEqual(german.main_picture, self.recipe.main_picture)
-        self.assertEqual(gallery_of(german), gallery_of(self.recipe))
+        self.assertEqual(
+            [step.value["text"].source for step in german.steps],
+            ["<p>Mix the batter.</p>", "<p>Fry.</p>"],
+        )
+        self.assertEqual(step_pictures_of(german), step_pictures_of(self.recipe))
 
     def test_user_without_permission_is_refused(self):
         user = User.objects.create_user(username="reader")

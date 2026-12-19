@@ -1,15 +1,17 @@
 from django.test import TestCase
 from django.urls import reverse
+from wagtail.images.models import Image
 from wagtail.models import Locale
 from wagtail.test.utils import WagtailTestUtils
 from wagtail.test.utils.form_data import querydict_from_html
 
 from home.models import HomePage
-from recipes.models import RecipeGalleryPicture, RecipePage
+from recipes.models import RecipePage
 from recipes.tests.picture_fixtures import (
     create_image,
     create_recipe_with_pictures,
-    gallery_of,
+    step_blocks,
+    step_pictures_of,
 )
 
 
@@ -53,20 +55,17 @@ class PictureTranslationTests(TestCase):
 
     def test_translation_copies_pictures(self):
         self.assertEqual(self.german.main_picture, self.recipe.main_picture)
-        self.assertEqual(gallery_of(self.german), gallery_of(self.recipe))
-        self.assertNotEqual(
-            {p.pk for p in self.german.gallery.all()},
-            {p.pk for p in self.recipe.gallery.all()},
-        )
+        self.assertEqual(step_pictures_of(self.german), step_pictures_of(self.recipe))
 
-    def test_changing_translation_gallery_leaves_source_unchanged(self):
-        self.german.gallery = [
-            RecipeGalleryPicture(image=create_image("schritt"), caption="Rühren")
-        ]
+    def test_changing_translation_steps_leaves_source_unchanged(self):
+        self.german.steps = step_blocks(
+            [("<p>Rühren.</p>", [(create_image("schritt"), "Rühren")])]
+        )
         self.german.save_revision().publish()
 
+        self.recipe.refresh_from_db()
         self.assertEqual(
-            gallery_of(self.recipe), [("step-1", "Mix"), ("step-2", "Fry")]
+            step_pictures_of(self.recipe), [[("step-1", "Mix")], [("step-2", "Fry")]]
         )
 
 
@@ -88,17 +87,26 @@ class PictureDeletionTests(WagtailTestUtils, TestCase):
         self.assertIsNone(self.recipe.main_picture)
         self.assert_recipe_loads()
 
-    def test_deleting_gallery_image_removes_its_entry(self):
-        RecipeGalleryPicture.objects.get(caption="Mix").image.delete()
+    def test_deleting_step_image_keeps_the_step(self):
+        self.recipe.steps[0].value["pictures"][0]["image"].delete()
 
-        self.assertEqual(gallery_of(self.recipe), [("step-2", "Fry")])
+        page = RecipePage.objects.get(pk=self.recipe.pk)
+        self.assertEqual(len(page.steps), 2)
+        self.assertIsNone(page.steps[0].value["pictures"][0]["image"])
         self.assert_recipe_loads()
 
-    def test_publishing_revision_with_deleted_gallery_image(self):
+    def test_publishing_revision_with_deleted_step_image(self):
         revision = self.recipe.save_revision()
-        RecipeGalleryPicture.objects.get(caption="Mix").image.delete()
+        self.recipe.steps[0].value["pictures"][0]["image"].delete()
 
         revision.publish()
 
         page = RecipePage.objects.get(pk=self.recipe.pk)
-        self.assertEqual(gallery_of(page), [("step-2", "Fry")])
+        self.assertIsNone(page.steps[0].value["pictures"][0]["image"])
+        self.assertEqual(page.steps[1].value["pictures"][0]["image"].title, "step-2")
+
+    def test_deleting_recipe_keeps_its_step_images(self):
+        self.recipe.delete()
+
+        self.assertFalse(RecipePage.objects.filter(pk=self.recipe.pk).exists())
+        self.assertTrue(Image.objects.filter(title="step-1").exists())
