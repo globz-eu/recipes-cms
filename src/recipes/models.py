@@ -1,12 +1,44 @@
 from django.db import models
 from modelcluster.fields import ParentalKey
 from wagtail.admin.panels import FieldPanel, InlinePanel, MultiFieldPanel
-from wagtail.fields import RichTextField
+from wagtail.blocks import CharBlock, ListBlock, RichTextBlock, StructBlock
+from wagtail.fields import RichTextField, StreamField
+from wagtail.images.blocks import ImageChooserBlock
 from wagtail.models import Orderable, Page
+
+MAX_STEPS = 50
+MAX_PICTURES_PER_STEP = 10
+# Wagtail's default rich text features without "image": step pictures replace embeds.
+STEP_TEXT_FEATURES = [
+    "h2",
+    "h3",
+    "h4",
+    "bold",
+    "italic",
+    "ol",
+    "ul",
+    "hr",
+    "link",
+    "document-link",
+    "embed",
+]
+
+
+class StepPictureBlock(StructBlock):
+    # Optional so a deleted image (value None) never blocks publishing.
+    image = ImageChooserBlock(required=False)
+    caption = CharBlock(required=False, max_length=255)
+
+
+class StepBlock(StructBlock):
+    # Optional so gallery-only recipes can have a step with pictures only.
+    text = RichTextBlock(features=STEP_TEXT_FEATURES, required=False)
+    pictures = ListBlock(StepPictureBlock(), max_num=MAX_PICTURES_PER_STEP)
 
 
 class RecipePage(Page):
     preparation = RichTextField(blank=True)
+    steps = StreamField([("step", StepBlock())], blank=True, max_num=MAX_STEPS)
     preparation_time = models.PositiveIntegerField(
         blank=True, null=True, help_text="Preparation time in minutes"
     )
