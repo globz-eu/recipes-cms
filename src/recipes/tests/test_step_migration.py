@@ -1,0 +1,264 @@
+"""Migration 0005 moves preparation and gallery into steps on pages, revisions and references."""
+
+import uuid
+
+from django.contrib.contenttypes.models import ContentType
+from django.db import connection, transaction
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TransactionTestCase
+from django.urls import reverse
+from wagtail.models import Page, ReferenceIndex, Revision
+from wagtail.test.utils import WagtailTestUtils
+
+from home.models import HomePage
+from recipes.models import RecipePage
+from recipes.tests.picture_fixtures import create_image
+
+BEFORE_STEPS = ("recipes", "0004_recipepage_steps")
+
+
+def image_embed(image):
+    return f'<embed alt="" embedtype="image" format="fullwidth" id="{image.pk}"/>'
+
+
+def steps_of(page):
+    return [
+        (
+            block.value["text"].source,
+            [
+                (picture["image"].title, picture["caption"])
+                for picture in block.value["pictures"]
+            ],
+        )
+        for block in page.steps
+    ]
+
+
+def references_of(page):
+    return set(
+        ReferenceIndex.get_references_for_object(page).values_list(
+            "to_content_type", "to_object_id", "model_path", "content_path"
+        )
+    )
+
+
+class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
+    serialized_rollback = True
+
+    def setUp(self):
+        self.mix, self.fry, self.plate = (
+            create_image(title) for title in ("mix", "fry", "plate")
+        )
+        self.recipes = {
+            homepage.locale.language_code: self.create_recipe(homepage)
+            for homepage in HomePage.objects.select_related("locale")
+        }
+        self.executor = MigrationExecutor(connection)
+        self.addCleanup(self.migrate_forward)
+        self.migrate_back()
+
+    def create_recipe(self, homepage):
+        recipe = RecipePage(title="Pancakes", slug="pancakes")
+        homepage.add_child(instance=recipe)
+        recipe.save_revision().publish()
+        recipe.save_revision()
+        with transaction.atomic():
+            ReferenceIndex.create_or_update_for_object(recipe)
+        return recipe
+
+    def migrate_back(self):
+        self.executor.loader.build_graph()
+        self.executor.migrate([BEFORE_STEPS])
+        self.executor.loader.build_graph()
+        self.legacy_apps = self.executor.loader.project_state([BEFORE_STEPS]).apps
+
+    def migrate_forward(self):
+        self.executor.loader.build_graph()
+        self.executor.migrate(self.executor.loader.graph.leaf_nodes("recipes"))
+
+    def legacy_model(self, app_label, model_name):
+        return self.legacy_apps.get_model(app_label, model_name)
+
+    def set_legacy_content(self, language_code, preparation, gallery=()):
+        """Write preparation and gallery to the page and all its revisions."""
+        page_id = self.recipes[language_code].pk
+        self.legacy_model("recipes", "RecipePage").objects.filter(pk=page_id).update(
+            preparation=preparation
+        )
+        gallery_model = self.legacy_model("recipes", "RecipeGalleryPicture")
+        pictures = [
+            gallery_model.objects.create(
+                page_id=page_id, image_id=image.pk, caption=caption, sort_order=order
+            )
+            for order, (image, caption) in enumerate(gallery)
+        ]
+        revisions = self.legacy_model("wagtailcore", "Revision").objects
+        for revision in revisions.filter(object_id=str(page_id)):
+            content = {k: v for k, v in revision.content.items() if k != "steps"}
+            revision.content = {
+                **content,
+                "preparation": preparation,
+                "gallery": [
+                    {
+                        "pk": picture.pk,
+                        "sort_order": picture.sort_order,
+                        "page": page_id,
+                        "image": picture.image_id,
+                        "caption": picture.caption,
+                    }
+                    for picture in pictures
+                ],
+            }
+            revision.save()
+
+    def add_legacy_references(self, language_code, linked_page):
+        """Rows Wagtail recorded for preparation and gallery before the migration."""
+        recipe = self.recipes[language_code]
+        image_type = ContentType.objects.get_for_model(self.plate)
+        for model_path, content_path, target_type, target_id in (
+            (
+                "preparation",
+                "preparation",
+                ContentType.objects.get_for_model(Page),
+                linked_page.pk,
+            ),
+            ("gallery.item.image", "gallery.1.image", image_type, self.plate.pk),
+        ):
+            ReferenceIndex.objects.create(
+                content_type=ContentType.objects.get_for_model(RecipePage),
+                base_content_type=ContentType.objects.get_for_model(Page),
+                object_id=str(recipe.pk),
+                to_content_type=target_type,
+                to_object_id=str(target_id),
+                model_path=model_path,
+                content_path=content_path,
+                content_path_hash=uuid.uuid4(),
+            )
+
+    def recipe(self, language_code):
+        return RecipePage.objects.get(pk=self.recipes[language_code].pk)
+
+    def test_pages_and_revisions_of_every_locale_get_steps(self):
+        preparation = f"<ol><li>Mix.{image_embed(self.mix)}</li><li>Fry.</li></ol>"
+        for language_code in self.recipes:
+            self.set_legacy_content(
+                language_code, preparation, [(self.fry, "Golden"), (self.plate, "")]
+            )
+
+        self.migrate_forward()
+
+        expected = [
+            ("<p>Mix.</p>", [("mix", "")]),
+            ("<p>Fry.</p>", [("fry", "Golden"), ("plate", "")]),
+        ]
+        self.assertEqual(set(self.recipes), {"en", "de", "fr", "nl"})
+        for language_code, recipe in self.recipes.items():
+            self.assertEqual(steps_of(self.recipe(language_code)), expected)
+            revisions = Revision.objects.filter(object_id=str(recipe.pk))
+            self.assertEqual(revisions.count(), 2)
+            for revision in revisions:
+                self.assertNotIn("preparation", revision.content)
+                self.assertNotIn("gallery", revision.content)
+                self.assertEqual(steps_of(revision.as_object()), expected)
+
+    def test_empty_and_gallery_only_recipes(self):
+        self.set_legacy_content("en", "", [(self.plate, "Served")])
+        self.set_legacy_content("de", "")
+
+        self.migrate_forward()
+
+        self.assertEqual(steps_of(self.recipe("en")), [("", [("plate", "Served")])])
+        self.assertEqual(steps_of(self.recipe("de")), [])
+
+    def test_pictures_of_deleted_images_are_dropped(self):
+        deleted = create_image("deleted")
+        self.set_legacy_content("en", f"<p>Mix.</p>{image_embed(deleted)}")
+        deleted.delete()
+
+        self.migrate_forward()
+
+        self.assertEqual(steps_of(self.recipe("en")), [("<p>Mix.</p>", [])])
+
+    def test_pictures_beyond_the_step_limit_are_kept(self):
+        gallery = [(self.plate, str(number)) for number in range(12)]
+        self.set_legacy_content("en", "<p>Serve.</p>", gallery)
+
+        self.migrate_forward()
+
+        [(_, pictures)] = steps_of(self.recipe("en"))
+        self.assertEqual(pictures, [("plate", str(number)) for number in range(12)])
+
+    def test_draft_opens_in_the_editor_with_its_steps(self):
+        self.set_legacy_content("en", "<ol><li>Whisk the batter.</li></ol>")
+        self.migrate_forward()
+        self.login()
+
+        response = self.client.get(
+            reverse("wagtailadmin_pages:edit", args=[self.recipes["en"].pk])
+        )
+
+        self.assertContains(response, "Whisk the batter.")
+
+    def test_reference_index_matches_what_wagtail_would_record(self):
+        home = self.recipes["en"].get_parent()
+        self.set_legacy_content(
+            "en",
+            f'<p><a linktype="page" id="{home.pk}">Home</a></p>{image_embed(self.mix)}',
+            [(self.plate, "")],
+        )
+        self.add_legacy_references("en", home)
+
+        self.migrate_forward()
+
+        recipe = self.recipe("en")
+        migrated = references_of(recipe)
+        with transaction.atomic():
+            ReferenceIndex.create_or_update_for_object(recipe)
+        self.assertEqual(references_of(recipe), migrated)
+        self.assertEqual(
+            sorted(path for _, _, path, _ in migrated if path.startswith("steps.")),
+            [
+                "steps.step.pictures.item.image",
+                "steps.step.pictures.item.image",
+                "steps.step.text",
+            ],
+        )
+
+    def test_usage_page_of_a_step_image_lists_the_recipe(self):
+        self.set_legacy_content("en", f"<p>Mix.</p>{image_embed(self.mix)}")
+        self.migrate_forward()
+        self.login()
+
+        response = self.client.get(
+            reverse("wagtailimages:image_usage", args=[self.mix.pk])
+        )
+
+        self.assertContains(response, "Pancakes")
+
+    def test_reverse_rebuilds_preparation_and_gallery(self):
+        self.set_legacy_content(
+            "en",
+            f"<ol><li>Mix <b>well</b>.{image_embed(self.mix)}</li></ol><p>Serve.</p>",
+            [(self.plate, "Served")],
+        )
+        self.migrate_forward()
+
+        self.migrate_back()
+
+        recipe = self.legacy_model("recipes", "RecipePage").objects.get(
+            pk=self.recipes["en"].pk
+        )
+        expected_preparation = "<ol><li>Mix <b>well</b>.</li><li>Serve.</li></ol>"
+        expected_gallery = [(self.mix.pk, ""), (self.plate.pk, "Served")]
+        self.assertEqual(recipe.preparation, expected_preparation)
+        self.assertEqual(
+            list(recipe.gallery.values_list("image_id", "caption")), expected_gallery
+        )
+        revisions = self.legacy_model("wagtailcore", "Revision").objects
+        for revision in revisions.filter(object_id=str(recipe.pk)):
+            self.assertNotIn("steps", revision.content)
+            self.assertEqual(revision.content["preparation"], expected_preparation)
+            self.assertEqual(
+                [(p["image"], p["caption"]) for p in revision.content["gallery"]],
+                expected_gallery,
+            )
