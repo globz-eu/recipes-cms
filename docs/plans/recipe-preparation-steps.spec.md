@@ -12,7 +12,8 @@
 - The migration runs on a recipe whose preparation is one `<ol>` or `<ul>` → one step per list item, in order
 - The migration runs on a recipe whose preparation mixes lists and other blocks → each list item becomes a step, and each run of consecutive non-list blocks (paragraphs, headings) becomes one step, in document order
 - The migration runs on a recipe with an empty preparation → no steps
-- The migration runs on a recipe with gallery pictures → they move, in order and with their captions, to the end of the last step's pictures; with no steps, they go to one new step with empty text
+- The migration runs on a recipe with gallery pictures → they move, in order and with their captions, to the end of the last step's pictures; with no steps, they go to one new step with empty text; pictures beyond 10 in a step move, in order, to extra steps with empty text of at most 10 pictures each
+- The migration yields a recipe with more than 50 steps → all steps are kept and the page ids are printed, so editors can shorten the recipe before saving
 - The migration runs on a preparation with embedded images (`<embed embedtype="image">`) → each embed is removed from the text and its image is appended to the pictures of the step it was in, with an empty caption
 - The migration runs → every revision of every RecipePage is converted too, so drafts and the admin editor show the steps (also in all four locales)
 - The migration is reversed → each recipe gets a `preparation` that is an `<ol>` of its step texts and a gallery of all step pictures in order
@@ -74,7 +75,7 @@
 - [recipes-infrastructure: .github/workflows/e2e-dev-stack.yml](https://github.com/globz-eu/recipes-infrastructure/blob/main/.github/workflows/e2e-dev-stack.yml) – runs the e2e suite against the newest releases → keeps working unchanged once the e2e change lands after the CMS release
 
 ### Load
-- Recipe API list/detail – images per response: one prefetch for the main picture plus one for the gallery → one batched image and rendition query for all step pictures of the page of recipes; renditions are created once per image and filter, then reused – bound: at most 50 steps × 10 pictures per recipe, and the existing list size
-- Page row and revision size – `preparation` HTML plus gallery rows → steps JSON in the page row and each revision, about the same text plus image ids – bound: the same 50 × 10 cap
+- Recipe API list/detail – images per response: one prefetch for the main picture plus one for the gallery → one batched image and rendition query for all step pictures of the page of recipes; renditions are created once per image and filter, then reused – bound: at most 50 steps × 10 pictures per recipe (migrated recipes over 50 steps excepted until edited), and the existing list size
+- Page row and revision size – `preparation` HTML plus gallery rows → steps JSON in the page row and each revision, about the same text plus image ids – bound: the same 50 × 10 cap, except migrated recipes over 50 steps
 - Data migration – one pass over every RecipePage and every one of its revisions, parsing HTML once each – bound: runs once; today 43 translations plus their revisions
 - Bulk import – per updated recipe, reads its current steps once to carry pictures over – bound: `MAX_RECIPES_PER_UPLOAD` (500) and the 5 MiB upload limit, as today

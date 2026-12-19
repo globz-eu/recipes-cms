@@ -26,6 +26,10 @@ OLD_REFERENCES = (
     | Q(model_path__startswith="gallery.")
 )
 STEP_REFERENCES = Q(model_path__startswith="steps.")
+# The editor's limits in recipes.models when this migration was written; migrations
+# must not import app code, which can change later.
+MAX_PICTURES_PER_STEP = 10
+MAX_STEPS = 50
 
 
 def preparation_to_steps(html):
@@ -173,12 +177,19 @@ def _converted_steps(prepared, gallery, existing_image_ids):
     gallery_pictures = [
         picture for picture in gallery if picture[0] in existing_image_ids
     ]
-    if not gallery_pictures:
-        return steps
-    if not steps:
-        return [("", gallery_pictures)]
-    last_text, last_pictures = steps[-1]
-    return [*steps[:-1], (last_text, last_pictures + gallery_pictures)]
+    if gallery_pictures:
+        last_text, last_pictures = steps[-1] if steps else ("", [])
+        steps = [*steps[:-1], (last_text, last_pictures + gallery_pictures)]
+    return [split for text, pictures in steps for split in _split_step(text, pictures)]
+
+
+def _split_step(text, pictures):
+    """The step with its first pictures, then empty-text steps holding the rest."""
+    chunks = [
+        pictures[start : start + MAX_PICTURES_PER_STEP]
+        for start in range(0, len(pictures), MAX_PICTURES_PER_STEP)
+    ] or [[]]
+    return [(text, chunks[0]), *(("", chunk) for chunk in chunks[1:])]
 
 
 def _recipe_content_type_ids(apps):
@@ -228,10 +239,13 @@ def forward(apps, schema_editor):
         OLD_REFERENCES | STEP_REFERENCES, content_type_id=recipe_type_id
     ).delete()
     apps.get_model("recipes", "RecipeGalleryPicture").objects.all().delete()
+    over_step_limit = set()
     for page_id, prepared, pictures in pages:
         raw = _raw_steps(
             page_id, _converted_steps(prepared, pictures, existing_image_ids)
         )
+        if len(raw) > MAX_STEPS:
+            over_step_limit.add(page_id)
         recipe_page_model.objects.filter(pk=page_id).update(steps=raw, preparation="")
         _index_step_references(
             apps,
@@ -247,6 +261,8 @@ def forward(apps, schema_editor):
             revision.object_id,
             _converted_steps(prepared, pictures, existing_image_ids),
         )
+        if len(raw) > MAX_STEPS:
+            over_step_limit.add(int(revision.object_id))
         content = {
             key: value
             for key, value in revision.content.items()
@@ -254,6 +270,11 @@ def forward(apps, schema_editor):
         }
         revision.content = {**content, "steps": json.dumps(raw)}
         revision.save(update_fields=["content"])
+    if over_step_limit:
+        print(
+            f"recipes 0005: pages/revisions with more than {MAX_STEPS} steps: "
+            f"{', '.join(map(str, sorted(over_step_limit)))}"
+        )
 
 
 def _existing_image_ids(apps, conversions):

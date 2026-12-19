@@ -1,6 +1,8 @@
 """Migration 0005 moves preparation and gallery into steps on pages, revisions and references."""
 
+import io
 import uuid
+from contextlib import redirect_stdout
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
@@ -215,14 +217,45 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
 
         self.assertEqual(steps_of(self.recipe("en")), [("<p>Mix.</p>", [])])
 
-    def test_pictures_beyond_the_step_limit_are_kept(self):
-        gallery = [(self.plate, str(number)) for number in range(12)]
-        self.set_legacy_content("en", "<p>Serve.</p>", gallery)
+    def test_pictures_beyond_the_step_limit_move_to_extra_steps(self):
+        gallery = [(self.plate, str(number)) for number in range(21)]
+        self.set_legacy_content("en", f"<p>Serve.</p>{image_embed(self.mix)}", gallery)
 
         self.migrate_forward()
 
-        [(_, pictures)] = steps_of(self.recipe("en"))
-        self.assertEqual(pictures, [("plate", str(number)) for number in range(12)])
+        plates = [("plate", str(number)) for number in range(21)]
+        self.assertEqual(
+            steps_of(self.recipe("en")),
+            [
+                ("<p>Serve.</p>", [("mix", ""), *plates[:9]]),
+                ("", plates[9:19]),
+                ("", plates[19:]),
+            ],
+        )
+        self.migrate_back(BEFORE_STEPS_FIELD)
+        recipe = self.legacy_model("recipes", "RecipePage").objects.get(
+            pk=self.recipes["en"].pk
+        )
+        self.assertEqual(recipe.preparation, "<ol><li>Serve.</li></ol>")
+        self.assertEqual(
+            list(recipe.gallery.values_list("image_id", "caption")),
+            [(self.mix.pk, ""), *((self.plate.pk, str(n)) for n in range(21))],
+        )
+
+    def test_recipes_beyond_the_step_limit_are_kept_and_reported(self):
+        items = "".join(f"<li>Step {number}.</li>" for number in range(51))
+        self.set_legacy_content("en", f"<ol>{items}</ol>")
+        output = io.StringIO()
+
+        with redirect_stdout(output):
+            self.migrate_forward()
+
+        self.assertEqual(len(self.recipe("en").steps), 51)
+        self.assertEqual(
+            output.getvalue(),
+            "recipes 0005: pages/revisions with more than 50 steps: "
+            f"{self.recipes['en'].pk}\n",
+        )
 
     def test_draft_opens_in_the_editor_with_its_steps(self):
         self.set_legacy_content("en", "<ol><li>Whisk the batter.</li></ol>")
