@@ -11,6 +11,7 @@ from collections import defaultdict
 from bs4 import BeautifulSoup, NavigableString, Tag
 from django.db import migrations
 from django.db.models import Q
+from wagtail.rich_text import extract_references_from_rich_text
 
 LIST_TAGS = {"ol", "ul"}
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "hr", "blockquote"}
@@ -209,7 +210,6 @@ def forward(apps, schema_editor):
     ]
     existing_image_ids = _existing_image_ids(apps, [*pages, *revisions])
 
-    steps_field = recipe_page_model._meta.get_field("steps")
     references = apps.get_model("wagtailcore", "ReferenceIndex")
     references.objects.filter(
         OLD_REFERENCES | STEP_REFERENCES, content_type=recipe_type
@@ -220,7 +220,6 @@ def forward(apps, schema_editor):
         recipe_page_model.objects.filter(pk=page_id).update(steps=raw, preparation="")
         _index_step_references(
             apps,
-            steps_field,
             raw,
             {
                 "content_type": recipe_type,
@@ -252,28 +251,44 @@ def _existing_image_ids(apps, conversions):
     return set(image_model.objects.in_bulk(image_ids))
 
 
-def _index_step_references(apps, steps_field, raw, source):
+def _index_step_references(apps, raw, source):
     """Mirror ReferenceIndex.create_or_update_for_object for the steps field."""
     references = apps.get_model("wagtailcore", "ReferenceIndex")
     content_type_model = apps.get_model("contenttypes", "ContentType")
-    found = set(steps_field.extract_references(steps_field.to_python(raw)))
     references.objects.bulk_create(
         [
             references(
                 **source,
                 to_content_type=content_type_model.objects.get_by_natural_key(
-                    *_base_model_key(to_model)
+                    *to_model_key
                 ),
                 to_object_id=to_object_id,
-                model_path=f"steps.{model_path}",
-                content_path=f"steps.{content_path}",
-                content_path_hash=uuid.uuid5(
-                    CONTENT_PATH_NAMESPACE, f"steps.{content_path}"
-                ),
+                model_path=model_path,
+                content_path=content_path,
+                content_path_hash=uuid.uuid5(CONTENT_PATH_NAMESPACE, content_path),
             )
-            for to_model, to_object_id, model_path, content_path in found
+            for to_model_key, to_object_id, model_path, content_path in set(
+                _step_references(raw)
+            )
         ]
     )
+
+
+def _step_references(raw):
+    """(target model key, target id, model path, content path) of each step reference."""
+    for step in raw:
+        text_path = f"steps.{step['id']}.text"
+        for model, object_id, _, _ in extract_references_from_rich_text(
+            step["value"]["text"]
+        ):
+            yield _base_model_key(model), str(object_id), "steps.step.text", text_path
+        for picture in step["value"]["pictures"]:
+            yield (
+                ("wagtailimages", "image"),
+                str(picture["value"]["image"]),
+                "steps.step.pictures.item.image",
+                f"steps.{step['id']}.pictures.{picture['id']}.image",
+            )
 
 
 def _base_model_key(model):
