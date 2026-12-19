@@ -64,3 +64,14 @@ def create_recipe_with_pictures(slug: str = "pancakes") -> RecipePage:
 
 def gallery_of(page: RecipePage) -> list[tuple[str, str]]:
     return [(picture.image.title, picture.caption) for picture in page.gallery.all()]
+
+
+def step_pictures_of(page: RecipePage) -> list[list[tuple[str, str]]]:
+    """Per step, the (image title, caption) of each picture."""
+    return [
+        [
+            (picture["image"].title, picture["caption"])
+            for picture in step.value["pictures"]
+        ]
+        for step in page.steps
+    ]

@@ -26,10 +26,12 @@ URL = reverse("recipes-bulk-upload")
 
 
 def json_body_of_size(size: int) -> bytes:
-    """A valid upload body of exactly `size` bytes, padded via `preparation`."""
-    empty = json.dumps(pancakes(en={**EN_PANCAKES, "preparation": ""}))
+    """A valid upload body of exactly `size` bytes, padded via the step text."""
+    empty = json.dumps(pancakes(en={**EN_PANCAKES, "steps": [{"text": ""}]}))
     padding = "a" * (size - len(empty))
-    return json.dumps(pancakes(en={**EN_PANCAKES, "preparation": padding})).encode()
+    return json.dumps(
+        pancakes(en={**EN_PANCAKES, "steps": [{"text": padding}]})
+    ).encode()
 
 
 def pancakes(**translations):
@@ -39,7 +41,7 @@ def pancakes(**translations):
 EN_PANCAKES = {
     "title": "Pancakes",
     "slug": "pancakes",
-    "preparation": "<p>Mix and fry.</p>",
+    "steps": [{"text": "<p>Mix and fry.</p>"}],
     "preparation_time": 10,
     "cooking_time": 15,
     "number_of_people": 4,
@@ -54,6 +56,10 @@ DE_PANCAKES = {
     "ingredients": [{"quantity": 200, "unit": "g", "name": "Mehl"}],
 }
 FR_PANCAKES = {"title": "Crêpes", "ingredients": [{"name": "Farine"}]}
+
+
+def step_texts_of(page: RecipePage) -> list[str]:
+    return [step["value"]["text"] for step in page.steps.raw_data]
 
 
 def create_user(username: str, *groups: str):
@@ -145,23 +151,25 @@ class BulkUploadTests(APITestCase):
         )
         self.assertIsNotNone(recipe.latest_revision)
 
-    def test_preparation_is_sanitized(self):
+    def test_step_text_is_sanitized(self):
         dirty = '<p onclick="x()">Mix</p><script>alert(1)</script><a href="javascript:x()">y</a>'
-        response = self.upload_json(pancakes(en={**EN_PANCAKES, "preparation": dirty}))
+        response = self.upload_json(
+            pancakes(en={**EN_PANCAKES, "steps": [{"text": dirty}]})
+        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        preparation = RecipePage.objects.get(slug="pancakes").preparation
-        self.assertNotIn("<script", preparation)
-        self.assertNotIn("onclick", preparation)
-        self.assertNotIn("javascript:", preparation)
-        self.assertIn("Mix", preparation)
+        [text] = step_texts_of(RecipePage.objects.get(slug="pancakes"))
+        self.assertNotIn("<script", text)
+        self.assertNotIn("onclick", text)
+        self.assertNotIn("javascript:", text)
+        self.assertIn("Mix", text)
 
-    def test_page_link_in_preparation_is_kept(self):
+    def test_page_link_in_step_text_is_kept(self):
         link = f'<p><a id="{self.homepages["en"].id}" linktype="page">Home</a></p>'
-        self.upload_json(pancakes(en={**EN_PANCAKES, "preparation": link}))
+        self.upload_json(pancakes(en={**EN_PANCAKES, "steps": [{"text": link}]}))
 
-        preparation = RecipePage.objects.get(slug="pancakes").preparation
-        self.assertIn('linktype="page"', preparation)
+        [text] = step_texts_of(RecipePage.objects.get(slug="pancakes"))
+        self.assertIn('linktype="page"', text)
 
     def test_editor_upload_is_draft(self):
         response = self.upload_json(pancakes(en=EN_PANCAKES), user=self.editor_user)
@@ -195,7 +203,7 @@ class BulkUploadTests(APITestCase):
         self.assertTrue(RecipePage.objects.filter(slug="pancakes").exists())
 
     def test_upload_dutch_recipe(self):
-        recipe = {"title": "Pannenkoeken", "preparation": "<p>Bak.</p>"}
+        recipe = {"title": "Pannenkoeken", "steps": [{"text": "<p>Bak.</p>"}]}
 
         response = self.upload_json({"recipes": [{"translations": {"nl": recipe}}]})
 

@@ -8,7 +8,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 from wagtail.admin.rich_text.converters.editor_html import EditorHTMLConverter
 
-from .models import RecipeIngredient, RecipePage
+from .models import MAX_STEPS, STEP_TEXT_FEATURES, RecipeIngredient, RecipePage
 from .picture_serializers import MainPictureField, StepsField
 
 MAX_UPLOAD_SIZE = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
@@ -69,6 +69,21 @@ class RecipeIngredientInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
 
 
+def _sanitize_rich_text(value: str, features: list[str]) -> str:
+    # Uploads bypass the Wagtail editor, so apply the same allowlist it does;
+    # the API renders this text as HTML. The round trip through the editor
+    # format keeps page links and embeds intact.
+    converter = EditorHTMLConverter(features=features)
+    return converter.to_database_format(converter.from_database_format(value))
+
+
+class StepInputSerializer(serializers.Serializer):
+    text = serializers.CharField(allow_blank=True)
+
+    def validate_text(self, value: str) -> str:
+        return _sanitize_rich_text(value, STEP_TEXT_FEATURES)
+
+
 class RecipeTranslationInputSerializer(serializers.Serializer):
     """One language version of a recipe in a bulk upload."""
 
@@ -79,7 +94,9 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
     ingredients = RecipeIngredientInputSerializer(
         many=True, required=False, default=list
     )
-    preparation = serializers.CharField(required=False, allow_blank=True, default="")
+    steps = serializers.ListField(
+        child=StepInputSerializer(), required=False, default=list, max_length=MAX_STEPS
+    )
     preparation_time = serializers.IntegerField(
         min_value=0, required=False, allow_null=True, default=None
     )
@@ -90,14 +107,6 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
         min_value=0, max_value=32767, required=False, allow_null=True, default=None
     )
     live = serializers.BooleanField(required=False, default=True)
-
-    def validate_preparation(self, value: str) -> str:
-        # Uploads bypass the Wagtail editor, so apply the same allowlist it
-        # does; the API renders this field as HTML. The round trip through the
-        # editor format keeps page links and embeds intact.
-        features = RecipePage._meta.get_field("preparation").features
-        converter = EditorHTMLConverter(features=features)
-        return converter.to_database_format(converter.from_database_format(value))
 
     def validate(self, attrs: dict) -> dict:
         if not attrs.get("slug"):
