@@ -52,7 +52,11 @@ class Migration(migrations.Migration):
                         [[("image", 1), ("caption", 2)]],
                         {},
                     ),
-                    4: ("wagtail.blocks.ListBlock", (3,), {"max_num": 10}),
+                    4: (
+                        "wagtail.blocks.ListBlock",
+                        (3,),
+                        {"default": [], "max_num": 10},
+                    ),
                     5: (
                         "wagtail.blocks.StructBlock",
                         [[("text", 0), ("pictures", 4)]],

@@ -33,7 +33,7 @@ class StepPictureBlock(StructBlock):
 class StepBlock(StructBlock):
     # Optional so gallery-only recipes can have a step with pictures only.
     text = RichTextBlock(features=STEP_TEXT_FEATURES, required=False)
-    pictures = ListBlock(StepPictureBlock(), max_num=MAX_PICTURES_PER_STEP)
+    pictures = ListBlock(StepPictureBlock(), default=[], max_num=MAX_PICTURES_PER_STEP)
 
 
 class RecipePage(Page):

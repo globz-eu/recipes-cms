@@ -89,6 +89,11 @@ class StepAdminTests(WagtailTestUtils, TestCase):
         self.assertNotIn("preparation", form)
         self.assertNotIn("gallery-TOTAL_FORMS", form)
 
+    def test_new_step_starts_without_picture_slots(self):
+        step_block = RecipePage.steps.field.stream_block.child_blocks["step"]
+
+        self.assertEqual(list(step_block.get_default()["pictures"]), [])
+
     def test_publish_stores_steps_and_pictures_in_form_order(self):
         steps = block_list(
             [
