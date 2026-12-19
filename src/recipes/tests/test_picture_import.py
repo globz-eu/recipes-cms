@@ -15,7 +15,6 @@ from recipes.serializers import BulkUploadSerializer
 from recipes.tests.picture_fixtures import (
     create_image,
     create_recipe_with_pictures,
-    gallery_of,
     step_blocks,
     step_pictures_of,
 )
@@ -39,10 +38,8 @@ class PicturesSurviveImportTests(APITestCase):
     def assert_pictures_kept(self):
         page = RecipePage.objects.get(pk=self.recipe.pk)
         self.assertEqual(page.main_picture.title, "dish")
-        self.assertEqual(gallery_of(page), [("step-1", "Mix"), ("step-2", "Fry")])
         revision = page.get_latest_revision_as_object()
         self.assertEqual(revision.main_picture.title, "dish")
-        self.assertEqual(gallery_of(revision), gallery_of(page))
         self.assertEqual(
             step_pictures_of(page), [[("step-1", "Mix")], [("step-2", "Fry")]]
         )

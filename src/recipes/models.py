@@ -2,7 +2,7 @@ from django.db import models
 from modelcluster.fields import ParentalKey
 from wagtail.admin.panels import FieldPanel, InlinePanel, MultiFieldPanel
 from wagtail.blocks import CharBlock, ListBlock, RichTextBlock, StructBlock
-from wagtail.fields import RichTextField, StreamField
+from wagtail.fields import StreamField
 from wagtail.images.blocks import ImageChooserBlock
 from wagtail.models import Orderable, Page
 
@@ -37,7 +37,6 @@ class StepBlock(StructBlock):
 
 
 class RecipePage(Page):
-    preparation = RichTextField(blank=True)
     steps = StreamField([("step", StepBlock())], blank=True, max_num=MAX_STEPS)
     preparation_time = models.PositiveIntegerField(
         blank=True, null=True, help_text="Preparation time in minutes"
@@ -98,16 +97,3 @@ class RecipeIngredient(Orderable):
     def __str__(self) -> str:
         quantity = f"{self.quantity.normalize():f}" if self.quantity else ""
         return " ".join(part for part in (quantity, self.unit, self.name) if part)
-
-
-class RecipeGalleryPicture(Orderable):
-    page = ParentalKey(RecipePage, on_delete=models.CASCADE, related_name="gallery")
-    image = models.ForeignKey(
-        "wagtailimages.Image", on_delete=models.CASCADE, related_name="+"
-    )
-    caption = models.CharField(max_length=255, blank=True)
-
-    panels = [
-        FieldPanel("image"),
-        FieldPanel("caption"),
-    ]

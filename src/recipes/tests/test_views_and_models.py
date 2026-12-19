@@ -39,7 +39,7 @@ class RecipePageStructureTests(WagtailPageTestCase):
                 RecipeIngredient(quantity=300, unit="ml", name="Milk"),
                 RecipeIngredient(quantity=2, name="Eggs"),
             ],
-            preparation="<p>Mix and fry.</p>",
+            steps=step_blocks([("<p>Mix and fry.</p>", [])]),
             preparation_time=10,
             cooking_time=15,
             number_of_people=4,

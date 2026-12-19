@@ -28,7 +28,6 @@ class DutchHomepageMigrationTests(TestCase):
             instance=RecipePage(
                 title="Recipe",
                 slug="recipe",
-                preparation="<p>Cook.</p>",
                 preparation_time=1,
                 cooking_time=1,
                 number_of_people=1,
@@ -77,7 +76,6 @@ class DutchHomepageMigrationTests(TestCase):
             instance=RecipePage(
                 title="Pannenkoeken",
                 slug="pannenkoeken",
-                preparation="<p>Bakken.</p>",
                 preparation_time=1,
                 cooking_time=1,
                 number_of_people=1,

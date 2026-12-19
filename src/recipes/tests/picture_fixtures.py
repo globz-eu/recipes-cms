@@ -4,7 +4,7 @@ from wagtail.images.models import Image
 from wagtail.images.tests.utils import get_test_image_file
 
 from home.models import HomePage
-from recipes.models import RecipeGalleryPicture, RecipePage
+from recipes.models import RecipePage
 
 
 def create_image(title: str, description: str = "") -> Image:
@@ -38,19 +38,12 @@ def step_blocks(steps: list[tuple[str, list[tuple[Image, str]]]]) -> list[dict]:
 
 
 def create_recipe_with_pictures(slug: str = "pancakes") -> RecipePage:
-    """
-    A live English recipe with a main picture, two captioned gallery pictures and
-    two steps showing the same pictures, one each.
-    """
+    """A live English recipe with a main picture and two steps with one captioned picture each."""
     mix, fry = create_image("step-1"), create_image("step-2")
     recipe = RecipePage(
         title=slug.capitalize(),
         slug=slug,
         main_picture=create_image("dish"),
-        gallery=[
-            RecipeGalleryPicture(image=mix, caption="Mix"),
-            RecipeGalleryPicture(image=fry, caption="Fry"),
-        ],
         steps=step_blocks(
             [
                 ("<p>Mix the batter.</p>", [(mix, "Mix")]),
@@ -60,10 +53,6 @@ def create_recipe_with_pictures(slug: str = "pancakes") -> RecipePage:
     )
     HomePage.objects.get(locale__language_code="en").add_child(instance=recipe)
     return recipe
-
-
-def gallery_of(page: RecipePage) -> list[tuple[str, str]]:
-    return [(picture.image.title, picture.caption) for picture in page.gallery.all()]
 
 
 def step_pictures_of(page: RecipePage) -> list[list[tuple[str, str]]]:
