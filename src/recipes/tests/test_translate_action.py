@@ -68,3 +68,18 @@ class TranslateActionTests(TestCase):
         # Wagtail admin answers PermissionDenied with a redirect to the dashboard
         self.assertRedirects(response, reverse("wagtailadmin_home"))
         self.assertFalse(RecipePage.objects.filter(locale=self.german).exists())
+
+    def test_editor_without_submit_translation_permission_is_refused(self):
+        editors = Group.objects.get(name="Editors")
+        editors.permissions.remove(
+            Permission.objects.get(
+                content_type__app_label="simple_translation",
+                codename="submit_translation",
+            )
+        )
+        self.login_in_group("Editors")
+
+        response = self.client.post(self.translate_url, {"locales": [self.german.pk]})
+
+        self.assertRedirects(response, reverse("wagtailadmin_home"))
+        self.assertFalse(RecipePage.objects.filter(locale=self.german).exists())
