@@ -17,6 +17,8 @@ LIST_TAGS = {"ol", "ul"}
 BLOCK_TAGS = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ol", "ul", "hr", "blockquote"}
 # Wagtail's namespace for ReferenceIndex.content_path_hash (_get_content_path_hash).
 CONTENT_PATH_NAMESPACE = uuid.UUID("bdc70d8b-e7a2-4c2a-bf43-2a3e3fcbbe86")
+# Same ids on a page and its revisions, so Wagtail's revision diffs compare steps by id.
+BLOCK_ID_NAMESPACE = uuid.UUID("5d0f7a62-3c1e-4b8e-9a51-0c6e2f4d7b93")
 OLD_REFERENCES = Q(model_path="preparation") | Q(model_path__startswith="gallery.")
 STEP_REFERENCES = Q(model_path__startswith="steps.")
 
@@ -125,8 +127,8 @@ def _has_content(node):
     return bool(node.strip())
 
 
-def _raw_steps(steps):
-    """StreamField JSON of (text, [(image id, caption)]) steps, with fresh block ids."""
+def _raw_steps(page_id, steps):
+    """StreamField JSON of (text, [(image id, caption)]) steps, with ids by page and position."""
     return [
         {
             "type": "step",
@@ -136,15 +138,19 @@ def _raw_steps(steps):
                     {
                         "type": "item",
                         "value": {"image": image_id, "caption": caption},
-                        "id": str(uuid.uuid4()),
+                        "id": _block_id(page_id, step_index, picture_index),
                     }
-                    for image_id, caption in pictures
+                    for picture_index, (image_id, caption) in enumerate(pictures)
                 ],
             },
-            "id": str(uuid.uuid4()),
+            "id": _block_id(page_id, step_index),
         }
-        for text, pictures in steps
+        for step_index, (text, pictures) in enumerate(steps)
     ]
+
+
+def _block_id(page_id, *position):
+    return str(uuid.uuid5(BLOCK_ID_NAMESPACE, ".".join(map(str, [page_id, *position]))))
 
 
 def _converted_steps(prepared, gallery, existing_image_ids):
@@ -216,7 +222,9 @@ def forward(apps, schema_editor):
     ).delete()
     apps.get_model("recipes", "RecipeGalleryPicture").objects.all().delete()
     for page_id, prepared, pictures in pages:
-        raw = _raw_steps(_converted_steps(prepared, pictures, existing_image_ids))
+        raw = _raw_steps(
+            page_id, _converted_steps(prepared, pictures, existing_image_ids)
+        )
         recipe_page_model.objects.filter(pk=page_id).update(steps=raw, preparation="")
         _index_step_references(
             apps,
@@ -228,7 +236,10 @@ def forward(apps, schema_editor):
             },
         )
     for revision, prepared, pictures in revisions:
-        raw = _raw_steps(_converted_steps(prepared, pictures, existing_image_ids))
+        raw = _raw_steps(
+            revision.object_id,
+            _converted_steps(prepared, pictures, existing_image_ids),
+        )
         content = {
             key: value
             for key, value in revision.content.items()

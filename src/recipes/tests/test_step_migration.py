@@ -34,6 +34,16 @@ def steps_of(page):
     ]
 
 
+def block_ids_of(page):
+    return tuple(
+        (
+            block.id,
+            tuple(picture.id for picture in block.value["pictures"].bound_blocks),
+        )
+        for block in page.steps
+    )
+
+
 def references_of(page):
     return set(
         ReferenceIndex.get_references_for_object(page).values_list(
@@ -160,6 +170,20 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
                 self.assertNotIn("preparation", revision.content)
                 self.assertNotIn("gallery", revision.content)
                 self.assertEqual(steps_of(revision.as_object()), expected)
+
+    def test_page_and_revisions_with_the_same_content_share_block_ids(self):
+        self.set_legacy_content(
+            "en", "<ol><li>Mix.</li><li>Fry.</li></ol>", [(self.plate, "")]
+        )
+
+        self.migrate_forward()
+
+        recipe = self.recipe("en")
+        revisions = Revision.objects.filter(object_id=str(recipe.pk))
+        self.assertEqual(
+            {block_ids_of(revision.as_object()) for revision in revisions},
+            {block_ids_of(recipe)},
+        )
 
     def test_empty_and_gallery_only_recipes(self):
         self.set_legacy_content("en", "", [(self.plate, "Served")])
