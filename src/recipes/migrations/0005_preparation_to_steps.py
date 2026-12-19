@@ -181,18 +181,20 @@ def _converted_steps(prepared, gallery, existing_image_ids):
     return [*steps[:-1], (last_text, last_pictures + gallery_pictures)]
 
 
-def _recipe_content_types(apps):
+def _recipe_content_type_ids(apps):
+    """Ids, not instances: on a multi-migration reverse, the historical ContentType
+    class can differ from the one other models' foreign keys point to."""
     content_type_model = apps.get_model("contenttypes", "ContentType")
     recipe = content_type_model.objects.get(app_label="recipes", model="recipepage")
     page = content_type_model.objects.get(app_label="wagtailcore", model="page")
-    return recipe, page
+    return recipe.pk, page.pk
 
 
 def forward(apps, schema_editor):
     recipe_page_model = apps.get_model("recipes", "RecipePage")
     if not recipe_page_model.objects.exists():
         return
-    recipe_type, page_type = _recipe_content_types(apps)
+    recipe_type_id, page_type_id = _recipe_content_type_ids(apps)
     revision_model = apps.get_model("wagtailcore", "Revision")
 
     gallery = defaultdict(list)
@@ -217,13 +219,13 @@ def forward(apps, schema_editor):
                 for picture in revision.content.get("gallery", [])
             ],
         )
-        for revision in revision_model.objects.filter(content_type=recipe_type)
+        for revision in revision_model.objects.filter(content_type_id=recipe_type_id)
     ]
     existing_image_ids = _existing_image_ids(apps, [*pages, *revisions])
 
     references = apps.get_model("wagtailcore", "ReferenceIndex")
     references.objects.filter(
-        OLD_REFERENCES | STEP_REFERENCES, content_type=recipe_type
+        OLD_REFERENCES | STEP_REFERENCES, content_type_id=recipe_type_id
     ).delete()
     apps.get_model("recipes", "RecipeGalleryPicture").objects.all().delete()
     for page_id, prepared, pictures in pages:
@@ -235,8 +237,8 @@ def forward(apps, schema_editor):
             apps,
             raw,
             {
-                "content_type": recipe_type,
-                "base_content_type": page_type,
+                "content_type_id": recipe_type_id,
+                "base_content_type_id": page_type_id,
                 "object_id": str(page_id),
             },
         )
@@ -275,9 +277,9 @@ def _index_step_references(apps, raw, source):
         [
             references(
                 **source,
-                to_content_type=content_type_model.objects.get_by_natural_key(
+                to_content_type_id=content_type_model.objects.get_by_natural_key(
                     *to_model_key
-                ),
+                ).pk,
                 to_object_id=to_object_id,
                 model_path=model_path,
                 content_path=content_path,
@@ -317,7 +319,7 @@ def reverse(apps, schema_editor):
     recipe_page_model = apps.get_model("recipes", "RecipePage")
     if not recipe_page_model.objects.exists():
         return
-    recipe_type, _ = _recipe_content_types(apps)
+    recipe_type_id, _ = _recipe_content_type_ids(apps)
     gallery_model = apps.get_model("recipes", "RecipeGalleryPicture")
     revision_model = apps.get_model("wagtailcore", "Revision")
     pages = [
@@ -326,7 +328,7 @@ def reverse(apps, schema_editor):
     ]
     revisions = [
         (revision, _revision_raw_steps(revision.content))
-        for revision in revision_model.objects.filter(content_type=recipe_type)
+        for revision in revision_model.objects.filter(content_type_id=recipe_type_id)
     ]
     image_model = apps.get_model("wagtailimages", "Image")
     existing_image_ids = set(
@@ -374,7 +376,7 @@ def reverse(apps, schema_editor):
         }
         revision.save(update_fields=["content"])
     apps.get_model("wagtailcore", "ReferenceIndex").objects.filter(
-        STEP_REFERENCES, content_type=recipe_type
+        STEP_REFERENCES, content_type_id=recipe_type_id
     ).delete()
 
 

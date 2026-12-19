@@ -15,6 +15,7 @@ from recipes.models import RecipePage
 from recipes.tests.picture_fixtures import create_image
 
 BEFORE_STEPS = ("recipes", "0004_recipepage_steps")
+BEFORE_STEPS_FIELD = ("recipes", "0003_recipe_pictures")
 # Wagtail's namespace for ReferenceIndex.content_path_hash.
 CONTENT_PATH_NAMESPACE = uuid.UUID("bdc70d8b-e7a2-4c2a-bf43-2a3e3fcbbe86")
 
@@ -78,11 +79,11 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
             ReferenceIndex.create_or_update_for_object(recipe)
         return recipe
 
-    def migrate_back(self):
+    def migrate_back(self, target=BEFORE_STEPS):
         self.executor.loader.build_graph()
-        self.executor.migrate([BEFORE_STEPS])
+        self.executor.migrate([target])
         self.executor.loader.build_graph()
-        self.legacy_apps = self.executor.loader.project_state([BEFORE_STEPS]).apps
+        self.legacy_apps = self.executor.loader.project_state([target]).apps
 
     def migrate_forward(self):
         self.executor.loader.build_graph()
@@ -295,7 +296,7 @@ class StepMigrationTests(WagtailTestUtils, TransactionTestCase):
         )
         self.migrate_forward()
 
-        self.migrate_back()
+        self.migrate_back(BEFORE_STEPS_FIELD)
 
         recipe = self.legacy_model("recipes", "RecipePage").objects.get(
             pk=self.recipes["en"].pk
