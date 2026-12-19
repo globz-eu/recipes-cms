@@ -9,17 +9,30 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 from wagtail.images.models import Image, Rendition, SourceImageIOError
+from wagtail.rich_text import RichText
 
 from home.models import HomePage
-from recipes.models import RecipeGalleryPicture, RecipePage
+from recipes.models import RecipePage
 from recipes.picture_serializers import LARGE_FILTER_SPEC, THUMBNAIL_FILTER_SPEC
-from recipes.tests.picture_fixtures import create_image, create_recipe_with_pictures
+from recipes.tests.picture_fixtures import (
+    create_image,
+    create_recipe_with_pictures,
+    step_blocks,
+)
 
 User = get_user_model()
 
 WITHOUT_RENDITION_CACHE = {
     "default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}
 }
+
+
+def step_pictures(recipe: dict) -> list[dict]:
+    return [picture for step in recipe["steps"] for picture in step["pictures"]]
+
+
+def step_captions(recipe: dict) -> list[str]:
+    return [picture["caption"] for picture in step_pictures(recipe)]
 
 
 class PictureApiTestCase(APITestCase):
@@ -46,20 +59,32 @@ class PictureFieldsTests(PictureApiTestCase):
 
         for listed in (grouped, flat):
             self.assertEqual(listed["main_picture"], detail["main_picture"])
-            self.assertEqual(listed["gallery"], detail["gallery"])
+            self.assertEqual(listed["steps"], detail["steps"])
         self.assertEqual(
             set(detail["main_picture"]), {"thumbnail_url", "large_url", "alt"}
         )
 
-    def test_gallery_lists_pictures_in_sort_order(self):
-        for sort_order, picture in enumerate(reversed(self.recipe.gallery.all())):
-            picture.sort_order = sort_order
-            picture.save()
+    def test_steps_list_text_and_pictures_in_editor_order(self):
+        mix, fry = (Image.objects.get(title=title) for title in ("step-1", "step-2"))
+        self.recipe.steps = step_blocks(
+            [
+                ("<p>Fry.</p>", [(fry, "Fry"), (mix, "Mix")]),
+                ("<p>Serve.</p>", []),
+            ]
+        )
+        self.recipe.save()
 
-        gallery = self.get_detail(self.recipe)["gallery"]
+        steps = self.get_detail(self.recipe)["steps"]
 
-        self.assertEqual([entry["caption"] for entry in gallery], ["Fry", "Mix"])
-        self.assertEqual(set(gallery[0]), {"large_url", "alt", "caption"})
+        self.assertEqual(
+            [step["text"] for step in steps], ["<p>Fry.</p>", "<p>Serve.</p>"]
+        )
+        self.assertEqual(
+            [[p["caption"] for p in step["pictures"]] for step in steps],
+            [["Fry", "Mix"], []],
+        )
+        self.assertEqual(set(steps[0]), {"text", "pictures"})
+        self.assertEqual(set(steps[0]["pictures"][0]), {"large_url", "alt", "caption"})
 
     def test_recipe_without_pictures(self):
         bare = RecipePage(title="Bare", slug="bare")
@@ -68,13 +93,26 @@ class PictureFieldsTests(PictureApiTestCase):
         detail = self.get_detail(bare)
 
         self.assertIsNone(detail["main_picture"])
-        self.assertEqual(detail["gallery"], [])
+        self.assertEqual(detail["steps"], [])
+
+    def test_responses_have_no_preparation_or_gallery(self):
+        detail = self.get_detail(self.recipe)
+        flat = self.client.get(reverse("recipes-list"), {"locale": "en"}).data[0]
+
+        for recipe in (detail, flat):
+            self.assertNotIn("preparation", recipe)
+            self.assertNotIn("gallery", recipe)
 
     def test_missing_caption_is_an_empty_string(self):
-        self.recipe.gallery.add(RecipeGalleryPicture(image=create_image("plain")))
+        self.recipe.steps.append(
+            (
+                "step",
+                {"text": RichText(""), "pictures": [{"image": create_image("plain")}]},
+            )
+        )
         self.recipe.save()
 
-        self.assertEqual(self.get_detail(self.recipe)["gallery"][-1]["caption"], "")
+        self.assertEqual(step_captions(self.get_detail(self.recipe))[-1], "")
 
     def test_main_picture_is_null_after_its_image_is_deleted(self):
         self.recipe.main_picture.delete()
@@ -98,18 +136,17 @@ class PictureUrlTests(PictureApiTestCase):
             self.detail["main_picture"]["large_url"],
             main.get_rendition(LARGE_FILTER_SPEC).url,
         )
-        for entry, picture in zip(
-            self.detail["gallery"], self.recipe.gallery.all(), strict=True
-        ):
+        images = [Image.objects.get(title=title) for title in ("step-1", "step-2")]
+        for entry, image in zip(step_pictures(self.detail), images, strict=True):
             self.assertEqual(
-                entry["large_url"], picture.image.get_rendition(LARGE_FILTER_SPEC).url
+                entry["large_url"], image.get_rendition(LARGE_FILTER_SPEC).url
             )
 
     def test_urls_point_at_renditions_not_originals(self):
         urls = [
             self.detail["main_picture"]["thumbnail_url"],
             self.detail["main_picture"]["large_url"],
-            *(entry["large_url"] for entry in self.detail["gallery"]),
+            *(entry["large_url"] for entry in step_pictures(self.detail)),
         ]
         for url in urls:
             self.assertTrue(url.lstrip("/").startswith("images/"), url)
@@ -149,7 +186,7 @@ class PictureAltTextTests(PictureApiTestCase):
 
         self.assertEqual(detail["main_picture"]["alt"], "A golden pancake")
         self.assertEqual(
-            [entry["alt"] for entry in detail["gallery"]], ["step-1", "step-2"]
+            [entry["alt"] for entry in step_pictures(detail)], ["step-1", "step-2"]
         )
 
 
@@ -178,12 +215,24 @@ class PictureQueryCountTests(PictureApiTestCase):
 
         self.assertEqual(before, after)
 
+    def test_query_count_does_not_depend_on_the_number_of_step_pictures(self):
+        recipe = create_recipe_with_pictures("one")
+        url, params = reverse("recipes-list"), {"locale": "en"}
+        before = self.count_queries(url, params)
+
+        more = [(create_image(f"extra-{index}"), "") for index in range(3)]
+        recipe.steps = step_blocks([("<p>Mix.</p>", more), ("<p>Fry.</p>", more)])
+        recipe.save()
+        after = self.count_queries(url, params)
+
+        self.assertEqual(before, after)
+
 
 class BrokenImageTests(PictureApiTestCase):
     def setUp(self):
         super().setUp()
         self.recipe = create_recipe_with_pictures()
-        self.broken_image = self.recipe.gallery.first().image
+        self.broken_image = Image.objects.get(title="step-1")
 
     def test_unreadable_main_picture_becomes_null(self):
         with patch.object(Image, "get_renditions", side_effect=SourceImageIOError()):
@@ -194,7 +243,21 @@ class BrokenImageTests(PictureApiTestCase):
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
         self.assertIsNone(listed.data[0]["main_picture"])
 
-    def test_gallery_leaves_out_pictures_with_unreadable_image(self):
+    def assert_broken_picture_left_out(self, recipe: dict):
+        self.assertEqual(step_captions(recipe), ["Fry"])
+        self.assertEqual(len(recipe["steps"]), 2)
+
+    def test_deleted_step_image_is_left_out_and_logged(self):
+        broken_pk = self.broken_image.pk
+        self.broken_image.delete()
+
+        with self.assertLogs("recipes.picture_serializers", "WARNING") as logs:
+            detail = self.get_detail(self.recipe)
+
+        self.assert_broken_picture_left_out(detail)
+        self.assertIn(str(broken_pk), logs.output[0])
+
+    def test_steps_leave_out_pictures_with_unreadable_image(self):
         original = Image.get_rendition
 
         def get_rendition(image, filter_spec):
@@ -206,11 +269,11 @@ class BrokenImageTests(PictureApiTestCase):
             detail = self.get_detail(self.recipe)
             listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
 
-        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
+        self.assert_broken_picture_left_out(detail)
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(listed.data[0]["gallery"]), 1)
+        self.assert_broken_picture_left_out(listed.data[0])
 
-    def test_s3_client_error_leaves_out_gallery_picture(self):
+    def test_s3_client_error_leaves_out_step_picture(self):
         original = Image.get_rendition
 
         def get_rendition(image, filter_spec):
@@ -225,9 +288,9 @@ class BrokenImageTests(PictureApiTestCase):
             detail = self.get_detail(self.recipe)
             listed = self.client.get(reverse("recipes-list"), {"locale": "en"})
 
-        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
+        self.assert_broken_picture_left_out(detail)
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(listed.data[0]["gallery"]), 1)
+        self.assert_broken_picture_left_out(listed.data[0])
         self.assertIn(str(self.broken_image.pk), logs.output[0])
 
     def test_s3_client_error_makes_main_picture_null(self):
@@ -241,7 +304,7 @@ class BrokenImageTests(PictureApiTestCase):
         self.assertEqual(listed.status_code, status.HTTP_200_OK)
         self.assertIsNone(listed.data[0]["main_picture"])
 
-    def test_s3_connection_error_leaves_out_gallery_picture(self):
+    def test_s3_connection_error_leaves_out_step_picture(self):
         original = Image.get_rendition
 
         def get_rendition(image, filter_spec):
@@ -252,4 +315,4 @@ class BrokenImageTests(PictureApiTestCase):
         with patch.object(Image, "get_rendition", get_rendition):
             detail = self.get_detail(self.recipe)
 
-        self.assertEqual([entry["caption"] for entry in detail["gallery"]], ["Fry"])
+        self.assert_broken_picture_left_out(detail)
