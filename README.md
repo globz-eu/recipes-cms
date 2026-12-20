@@ -387,6 +387,7 @@ extra variables:
 | `S3_REGION_NAME` | Object storage region (`fr-par` on Scaleway, `garage` locally) |
 | `POSTGRES_SSLMODE` | libpq `sslmode` (`require` for Serverless SQL) |
 | `WAGTAILADMIN_BASE_URL` | Public base URL of the admin |
+| `FRONTEND_URL` | Where `/` redirects (302), e.g. the CDN `/frontend/` URL (default `/frontend/`); page URLs answer 404 |
 | `AUTH_PROVIDERS` | Enabled sign-in methods, subset of `local`, `auth0`, `zitadel` (default `local,auth0`) |
 | `SOCIAL_AUTH_AUTH0_OPENIDCONNECT_DOMAIN`, `_KEY`, `_SECRET` | Auth0 application; required when `auth0` is enabled |
 | `AUTH0_ROLES_CLAIM` | Namespaced ID-token claim holding the user's Auth0 roles; required when `auth0` is enabled |

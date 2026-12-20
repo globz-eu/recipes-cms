@@ -1,13 +1,18 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.generic import RedirectView
 from rest_framework import urls as rest_framework_urls
 from rest_framework.routers import DefaultRouter
-from wagtail import urls as wagtail_urls
 from wagtail.admin import urls as wagtailadmin_urls
 from wagtail.documents import urls as wagtaildocs_urls
 
-from home.views import CsrfTokenView, DevLoginView, HomeViewSet
+from home.views import (
+    CsrfTokenView,
+    DevLoginView,
+    HomeViewSet,
+    raise_page_not_found,
+)
 from image_auth.views import serve_media
 from oidc_auth.views import AuthProvidersView, CustomLogoutView, LocalLoginView
 from recipes.views import RecipeViewSet
@@ -52,11 +57,8 @@ if settings.ENABLE_BROWSABLE_API:
     ]
 
 urlpatterns = urlpatterns + [
-    # For anything not caught by a more specific rule above, hand over to
-    # Wagtail's page serving mechanism. This should be the last pattern in
-    # the list:
-    path("", include(wagtail_urls)),
-    # Alternatively, if you want Wagtail pages to be served from a subpath
-    # of your site, rather than the site root:
-    #    path("pages/", include(wagtail_urls)),
+    path("", RedirectView.as_view(url=settings.FRONTEND_URL, permanent=False)),
+    # Page.get_url_parts reverses "wagtail_serve"; without it page.url is None
+    # and API rich-text links render href="None". Keep this the last pattern.
+    re_path(r"^((?:[\w\-]+/)*)$", raise_page_not_found, name="wagtail_serve"),
 ]
