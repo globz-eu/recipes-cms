@@ -9,13 +9,13 @@ from django.db import transaction
 from home.models import HomePage
 
 from .models import RecipeIngredient, RecipePage
+from .step_import import StepPicturesError, steps_keeping_pictures
 
 # The API passes request.user (possibly anonymous); the command passes none.
 ImportUser = AbstractBaseUser | AnonymousUser | None
 
 PAGE_FIELDS = [
     "title",
-    "preparation",
     "preparation_time",
     "cooking_time",
     "number_of_people",
@@ -51,6 +51,17 @@ def _apply_fields(page: RecipePage, data: dict) -> None:
         setattr(page, name, data[name])
     page.slug = data["slug"]
     page.ingredients = [RecipeIngredient(**item) for item in data["ingredients"]]
+    texts = [step["text"] for step in data["steps"]]
+    current = (
+        page.get_latest_revision_as_object() if page.has_unpublished_changes else page
+    )
+    try:
+        page.steps = steps_keeping_pictures(current.steps.raw_data, texts)
+    except StepPicturesError as error:
+        code = page.locale.language_code
+        raise RecipeImportError(
+            {"translations": {code: [f"'{page.slug}' ({code}): {error}"]}}
+        ) from error
 
 
 def _save(page: RecipePage, live: bool, user: ImportUser) -> None:

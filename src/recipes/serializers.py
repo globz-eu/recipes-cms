@@ -1,5 +1,7 @@
 import json
 from collections import Counter
+from collections.abc import Mapping
+from typing import Any
 
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
@@ -7,10 +9,9 @@ from django.utils.text import slugify
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 from wagtail.admin.rich_text.converters.editor_html import EditorHTMLConverter
-from wagtail.rich_text import expand_db_html
 
-from .models import RecipeIngredient, RecipePage
-from .picture_serializers import GalleryPictureSerializer, MainPictureField
+from .models import MAX_STEPS, STEP_TEXT_FEATURES, RecipeIngredient, RecipePage
+from .picture_serializers import MainPictureField, StepsField
 
 MAX_UPLOAD_SIZE = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
 MAX_RECIPES_PER_UPLOAD = 500
@@ -27,13 +28,6 @@ def _too_large(field: str) -> PayloadTooLarge:
     )
 
 
-class RichTextField(serializers.CharField):
-    """Renders Wagtail's internal rich text format (page links, embeds) as HTML."""
-
-    def to_representation(self, value: str) -> str:
-        return expand_db_html(value)
-
-
 class RecipeIngredientSerializer(serializers.ModelSerializer):
     quantity = serializers.DecimalField(
         max_digits=8, decimal_places=2, coerce_to_string=False, read_only=True
@@ -46,10 +40,9 @@ class RecipeIngredientSerializer(serializers.ModelSerializer):
 
 class RecipeSerializer(serializers.ModelSerializer):
     ingredients = RecipeIngredientSerializer(many=True, read_only=True)
-    preparation = RichTextField(read_only=True)
+    steps = StepsField(read_only=True)
     locale = serializers.CharField(source="locale.language_code", read_only=True)
     main_picture = MainPictureField(read_only=True)
-    gallery = GalleryPictureSerializer(many=True, read_only=True)
 
     class Meta:
         model = RecipePage
@@ -60,12 +53,11 @@ class RecipeSerializer(serializers.ModelSerializer):
             "locale",
             "translation_key",
             "ingredients",
-            "preparation",
+            "steps",
             "preparation_time",
             "cooking_time",
             "number_of_people",
             "main_picture",
-            "gallery",
         ]
 
 
@@ -79,6 +71,21 @@ class RecipeIngredientInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
 
 
+def _sanitize_rich_text(value: str, features: list[str]) -> str:
+    # Uploads bypass the Wagtail editor, so apply the same allowlist it does;
+    # the API renders this text as HTML. The round trip through the editor
+    # format keeps page links and embeds intact.
+    converter = EditorHTMLConverter(features=features)
+    return converter.to_database_format(converter.from_database_format(value))
+
+
+class StepInputSerializer(serializers.Serializer):
+    text = serializers.CharField(allow_blank=True)
+
+    def validate_text(self, value: str) -> str:
+        return _sanitize_rich_text(value, STEP_TEXT_FEATURES)
+
+
 class RecipeTranslationInputSerializer(serializers.Serializer):
     """One language version of a recipe in a bulk upload."""
 
@@ -89,7 +96,9 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
     ingredients = RecipeIngredientInputSerializer(
         many=True, required=False, default=list
     )
-    preparation = serializers.CharField(required=False, allow_blank=True, default="")
+    steps = serializers.ListField(
+        child=StepInputSerializer(), required=False, default=list, max_length=MAX_STEPS
+    )
     preparation_time = serializers.IntegerField(
         min_value=0, required=False, allow_null=True, default=None
     )
@@ -101,13 +110,13 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
     )
     live = serializers.BooleanField(required=False, default=True)
 
-    def validate_preparation(self, value: str) -> str:
-        # Uploads bypass the Wagtail editor, so apply the same allowlist it
-        # does; the API renders this field as HTML. The round trip through the
-        # editor format keeps page links and embeds intact.
-        features = RecipePage._meta.get_field("preparation").features
-        converter = EditorHTMLConverter(features=features)
-        return converter.to_database_format(converter.from_database_format(value))
+    def to_internal_value(self, data: object) -> dict[str, Any]:
+        # Checked here because field validation silently drops unknown keys.
+        if isinstance(data, Mapping) and "preparation" in data:
+            raise serializers.ValidationError(
+                {"preparation": ['No longer supported; use "steps": [{"text": ...}].']}
+            )
+        return super().to_internal_value(data)
 
     def validate(self, attrs: dict) -> dict:
         if not attrs.get("slug"):

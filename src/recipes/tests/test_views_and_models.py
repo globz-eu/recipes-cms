@@ -8,6 +8,7 @@ from wagtail.test.utils import WagtailPageTestCase
 
 from home.models import HomePage
 from recipes.models import RecipeIngredient, RecipePage
+from recipes.tests.picture_fixtures import step_blocks
 
 User = get_user_model()
 
@@ -38,7 +39,7 @@ class RecipePageStructureTests(WagtailPageTestCase):
                 RecipeIngredient(quantity=300, unit="ml", name="Milk"),
                 RecipeIngredient(quantity=2, name="Eggs"),
             ],
-            preparation="<p>Mix and fry.</p>",
+            steps=step_blocks([("<p>Mix and fry.</p>", [])]),
             preparation_time=10,
             cooking_time=15,
             number_of_people=4,
@@ -65,7 +66,7 @@ class RecipeViewSetTests(APITestCase):
                 RecipeIngredient(quantity="1.5", unit="cups", name="Flour"),
                 RecipeIngredient(name="Salt"),
             ],
-            preparation="<p>Mix and fry.</p>",
+            steps=step_blocks([("<p>Mix and fry.</p>", [])]),
             preparation_time=10,
             cooking_time=15,
             number_of_people=4,
@@ -107,22 +108,25 @@ class RecipeViewSetTests(APITestCase):
                 {"quantity": None, "unit": "", "name": "Salt"},
             ],
         )
-        self.assertEqual(response.data["preparation"], "<p>Mix and fry.</p>")
+        self.assertEqual(
+            response.data["steps"], [{"text": "<p>Mix and fry.</p>", "pictures": []}]
+        )
         self.assertEqual(response.data["preparation_time"], 10)
         self.assertEqual(response.data["cooking_time"], 15)
         self.assertEqual(response.data["number_of_people"], 4)
 
     def test_rich_text_links_are_expanded(self):
-        self.recipe.preparation = (
-            f'<p>See <a linktype="page" id="{self.recipe.pk}">this</a>.</p>'
+        self.recipe.steps = step_blocks(
+            [(f'<p>See <a linktype="page" id="{self.recipe.pk}">this</a>.</p>', [])]
         )
         self.recipe.save()
         self.client.force_authenticate(user=self.editor_user)
         url = reverse("recipes-detail", kwargs={"pk": self.recipe.pk})
         response = self.client.get(url)
 
-        self.assertNotIn("linktype", response.data["preparation"])
-        self.assertIn(f'href="{self.recipe.url}"', response.data["preparation"])
+        text = response.data["steps"][0]["text"]
+        self.assertNotIn("linktype", text)
+        self.assertIn(f'href="{self.recipe.url}"', text)
 
     def test_list_recipes_unauthenticated(self):
         response = self.client.get(reverse("recipes-list"))

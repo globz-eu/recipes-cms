@@ -38,7 +38,6 @@ class TranslatedHomepagesMigrationTests(TestCase):
                 instance=RecipePage(
                     title=f"Recipe {i}",
                     slug=f"recipe-{i}",
-                    preparation="<p>Cook.</p>",
                     preparation_time=1,
                     cooking_time=1,
                     number_of_people=1,

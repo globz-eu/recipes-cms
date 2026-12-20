@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.serializers import BaseSerializer
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from wagtail.images import get_image_model
 from wagtail.models import Locale
@@ -15,8 +16,13 @@ from home.locales import get_requested_locale
 from home.permissions import IsEditorOrAdmin
 
 from .importer import RecipeImportError, import_recipes
-from .models import RecipeGalleryPicture, RecipePage
-from .picture_serializers import LARGE_FILTER_SPEC, THUMBNAIL_FILTER_SPEC
+from .models import RecipePage
+from .picture_serializers import (
+    LARGE_FILTER_SPEC,
+    THUMBNAIL_FILTER_SPEC,
+    load_step_images,
+    step_image_ids,
+)
 from .serializers import (
     BulkUploadSerializer,
     RecipeSerializer,
@@ -41,15 +47,6 @@ class RecipeViewSet(ReadOnlyModelViewSet):
                     THUMBNAIL_FILTER_SPEC, LARGE_FILTER_SPEC
                 ),
             ),
-            Prefetch(
-                "gallery",
-                queryset=RecipeGalleryPicture.objects.prefetch_related(
-                    Prefetch(
-                        "image",
-                        queryset=_images.prefetch_renditions(LARGE_FILTER_SPEC),
-                    )
-                ),
-            ),
         )
     )
     authentication_classes = [SessionAuthentication]
@@ -60,6 +57,21 @@ class RecipeViewSet(ReadOnlyModelViewSet):
         if self.action == "list" and "locale" in self.request.query_params:
             queryset = queryset.filter(locale=get_requested_locale(self.request))
         return queryset
+
+    def get_serializer(self, *args: Any, **kwargs: Any) -> BaseSerializer:
+        """Passes the step images of all serialized recipes, loaded in one query."""
+        instance = args[0] if args else kwargs.get("instance")
+        if instance is None:
+            recipes = []
+        elif kwargs.get("many"):
+            recipes = instance
+        else:
+            recipes = [instance]
+        context = {
+            **self.get_serializer_context(),
+            "step_images": load_step_images(step_image_ids(recipes)),
+        }
+        return super().get_serializer(*args, context=context, **kwargs)
 
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         """

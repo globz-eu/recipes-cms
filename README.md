@@ -53,7 +53,7 @@ Deployments with `zitadel` enabled must set `ZITADEL_ROLE_ORG_ID` before upgradi
 
 ### Recipes (`recipes`)
 
-- **RecipePage Model**: Wagtail page with preparation, times, servings and an orderable ingredient list, an optional main picture and an orderable gallery (image plus optional caption); each translation has its own pictures
+- **RecipePage Model**: Wagtail page with times, servings, an orderable ingredient list, an optional main picture and ordered preparation steps (max. 50), each with rich text (no image embeds) and an orderable list of pictures (max. 10; image plus optional caption); each translation has its own pictures
 - **Multilingual Content**: Wagtail i18n (`WAGTAIL_I18N_ENABLED`) with English (default), German, French and Dutch; each language version lives under its locale's HomePage
 - **Bulk Upload**: Create or update recipes and their translations from a JSON file, via the API or the `import_recipes` management command
 
@@ -90,7 +90,8 @@ src/
 │   ├── models.py       # RecipePage and RecipeIngredient models
 │   ├── views.py        # API viewset incl. bulk upload
 │   ├── serializers.py  # Read and bulk upload serializers
-│   └── importer.py     # Bulk import service (API + import_recipes command)
+│   ├── importer.py     # Bulk import service (API + import_recipes command)
+│   └── step_import.py  # Merges imported step texts with existing step pictures
 └── recipe_cms/         # Project settings
     ├── settings/       # Environment-specific settings
     └── urls.py         # URL configuration
@@ -100,7 +101,7 @@ src/
 ## API Endpoints
 
 - `/api/home/` - HomePage content (GET); filter with `?locale=de` (default: `en`)
-- `/api/recipes/` - Published recipes (GET); without `?locale=` returns all recipes grouped by locale as `{"locales": {"en": [...], "de": [...]}}`, with `?locale=de` returns a flat list for that locale. Detail (`/api/recipes/<id>/`) works for any locale. Each recipe includes `locale` and `translation_key`, `main_picture` (`{"thumbnail_url", "large_url", "alt"}` or `null`) and `gallery` (`[{"large_url", "alt", "caption"}]` in editor order, `[]` when empty). The URLs are renditions (`fill-240x180` and `max-1440x1440`) served through `/media/`, which needs a session; `alt` is the image description, else its title
+- `/api/recipes/` - Published recipes (GET); without `?locale=` returns all recipes grouped by locale as `{"locales": {"en": [...], "de": [...]}}`, with `?locale=de` returns a flat list for that locale. Detail (`/api/recipes/<id>/`) works for any locale. Each recipe includes `locale` and `translation_key`, `main_picture` (`{"thumbnail_url", "large_url", "alt"}` or `null`) and `steps` (`[{"text", "pictures": [{"large_url", "alt", "caption"}]}]` in editor order, `[]` when empty; page links in `text` are expanded to URLs, and deleted or unreadable pictures are left out and logged). The URLs are renditions (`fill-240x180` and `max-1440x1440`) served through `/media/`, which needs a session; `alt` is the image description, else its title
 - `/api/recipes/bulk-upload/` - Bulk create/update recipes (POST, see below)
 - `/api/auth/providers/` - Enabled sign-in methods (GET, no authentication): `{"providers": [{"id", "label", "login_url"}]}`
 - `/api/csrf/` - Returns a CSRF token (`{"csrfToken": ...}`) for cross-origin clients; send it back as `X-CSRFToken` on unsafe requests
@@ -126,7 +127,7 @@ Each entry groups the language versions of one recipe (max. 500 entries; a top-l
         "en": {
           "title": "Pancakes",
           "slug": "pancakes",
-          "preparation": "<p>Mix and fry.</p>",
+          "steps": [{"text": "<p>Mix the batter.</p>"}, {"text": "<p>Fry.</p>"}],
           "preparation_time": 10,
           "cooking_time": 15,
           "number_of_people": 4,
@@ -141,7 +142,8 @@ Each entry groups the language versions of one recipe (max. 500 entries; a top-l
 ```
 
 - Locale keys must be one of `en`, `de`, `fr`, `nl`. Only `title` is required; `slug` defaults to the slugified title and `live` to `true`.
-- Recipes are matched by slug and locale: existing ones are updated (all fields and the ingredient list are replaced), new ones are created. The payload has no picture fields: updates keep the main picture and the gallery. Translations in one entry share a `translation_key`, so they appear as translations of each other in the Wagtail admin.
+- Recipes are matched by slug and locale: existing ones are updated (all fields, the ingredient list and the step texts are replaced), new ones are created. The payload has no picture fields: updates keep the main picture, and step N keeps step N's pictures; pictures of dropped steps move to the new last step. An update is rejected when it would remove all steps of a recipe with step pictures (a missing `steps` key counts as `[]`) or leave more than 10 pictures on the last step.
+- `steps` takes at most 50 entries; step text is sanitized to the admin's rich text features, so image embeds are stripped. A `preparation` key is rejected with a hint to use `steps`. Translations in one entry share a `translation_key`, so they appear as translations of each other in the Wagtail admin.
 - Wagtail page permissions apply: users who may not publish (the default Editors group) get draft revisions for a moderator to publish; `live` in the response shows the result.
 - The upload is all-or-nothing: on any error nothing is written and the response is `400` with errors keyed by entry index and locale.
 - Size limits by layer: the application enforces 5 MiB (above) and Django's request body limit (`DATA_UPLOAD_MAX_MEMORY_SIZE`) is raised to match; nginx allows 50 MB (`client_max_body_size`), so it never rejects first; gunicorn sets no body limit; Scaleway Serverless Containers document no request body limit ([limitations](https://www.scaleway.com/en/docs/serverless-containers/reference-content/containers-limitations/)).
