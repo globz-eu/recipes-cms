@@ -126,3 +126,25 @@ class CmsSwitchesTests(SimpleTestCase):
         for name in ("ENABLE_BROWSABLE_API", "ENABLE_DJANGO_ADMIN"):
             with self.subTest(name=name), self.assertRaises(ImproperlyConfigured):
                 self.load(**{name: "yes"})
+
+
+class FrontendUrlTests(SimpleTestCase):
+    def load(self, value=None):
+        env = {k: v for k, v in os.environ.items() if k != "FRONTEND_URL"}
+        if value is not None:
+            env["FRONTEND_URL"] = value
+        with mock.patch.dict(os.environ, env, clear=True):
+            return importlib.reload(base).FRONTEND_URL
+
+    def tearDown(self):
+        importlib.reload(base)
+
+    def test_unset_or_blank_is_frontend_path(self):
+        for value in (None, ""):
+            self.assertEqual(self.load(value), "/frontend/")
+
+    def test_value_wins_over_default(self):
+        self.assertEqual(
+            self.load("https://static.example.com/frontend/"),
+            "https://static.example.com/frontend/",
+        )
