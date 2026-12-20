@@ -15,10 +15,9 @@ def reload_urls():
 
 
 class RootRedirectTests(TestCase):
-    def tearDown(self):
-        super().tearDown()
-        self.addCleanup(clear_url_caches)
-        self.addCleanup(importlib.reload, urls)
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(reload_urls)
 
     def get_root(self, frontend_url=None, path="/"):
         if frontend_url is not None:
