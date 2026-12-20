@@ -1,7 +1,9 @@
+from typing import NoReturn
+
 from django.conf import settings
 from django.contrib.auth import authenticate, login
 from django.db.models import QuerySet
-from django.http import Http404
+from django.http import Http404, HttpRequest
 from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -77,3 +79,8 @@ class DevLoginView(APIView):
             )
         login(request, user)
         return Response({"username": user.get_username()})
+
+
+def raise_page_not_found(request: HttpRequest, path: str) -> NoReturn:
+    """Wagtail pages have no templates; the frontend renders them, so page URLs answer 404."""
+    raise Http404
