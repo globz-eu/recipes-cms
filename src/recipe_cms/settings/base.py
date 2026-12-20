@@ -397,6 +397,7 @@ LOGIN_URL = (
 )
 LOGIN_REDIRECT_URL = f"/{WAGTAIL_ADMIN_BASE_PATH}/"
 LOGOUT_REDIRECT_URL = os.environ.get("LOGOUT_REDIRECT_URL", "/")
+FRONTEND_URL = os.getenv("FRONTEND_URL") or "/frontend/"
 
 # Logging configuration
 LOGGING = {
