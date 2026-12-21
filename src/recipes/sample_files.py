@@ -78,6 +78,15 @@ def _remove_all(paths: Iterable[Path]) -> None:
             path.unlink()
 
 
+def _replace_or_remove(partial: Path, path: Path, moved_before: Path) -> None:
+    """Move partial to path; when that fails, remove the already moved file moved_before."""
+    try:
+        partial.replace(path)
+    except BaseException:
+        _remove_all([moved_before])
+        raise
+
+
 def write_sample(sample: SampleExport, json_path: Path, zip_path: Path) -> None:
     """Write the recipes JSON and the images archive, leaving no file at either path on failure."""
     json_partial, zip_partial = _temporary(json_path), _temporary(zip_path)
@@ -86,8 +95,8 @@ def write_sample(sample: SampleExport, json_path: Path, zip_path: Path) -> None:
         groups = _without_files(sample.groups, unreadable)
         with json_partial.open("w", encoding="utf-8") as json_file:
             json.dump({"recipes": groups}, json_file, indent=2, ensure_ascii=False)
-        json_partial.replace(json_path)
         zip_partial.replace(zip_path)
+        _replace_or_remove(json_partial, json_path, moved_before=zip_path)
     except BaseException:
         _remove_all([json_partial, zip_partial])
         raise
