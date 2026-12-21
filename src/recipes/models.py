@@ -52,6 +52,9 @@ class RecipePage(Page):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    include_in_sample = models.BooleanField(
+        default=False, verbose_name="include in sample data"
+    )
 
     content_panels = Page.content_panels + [
         FieldPanel("main_picture"),
@@ -65,6 +68,7 @@ class RecipePage(Page):
         ),
         InlinePanel("ingredients", label="Ingredients"),
         FieldPanel("steps"),
+        FieldPanel("include_in_sample"),
     ]
 
     api_fields = [
