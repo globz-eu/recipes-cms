@@ -7,7 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.serializers import BaseSerializer
+from rest_framework.serializers import BaseSerializer, ValidationError
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from wagtail.images import get_image_model
 from wagtail.models import Locale
@@ -28,6 +28,7 @@ from .serializers import (
     RecipeSerializer,
     check_body_size,
     load_json_upload,
+    picture_field_errors,
 )
 
 _images = get_image_model().objects
@@ -111,10 +112,11 @@ class RecipeViewSet(ReadOnlyModelViewSet):
 
         serializer = BulkUploadSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
+        groups = serializer.validated_data["recipes"]
+        if errors := picture_field_errors(groups):
+            raise ValidationError(errors)
         try:
-            result = import_recipes(
-                serializer.validated_data["recipes"], user=request.user
-            )
+            result = import_recipes(groups, user=request.user)
         except RecipeImportError as error:
             return Response(error.errors, status=status.HTTP_400_BAD_REQUEST)
         return Response({"created": result.created, "updated": result.updated})

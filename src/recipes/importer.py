@@ -1,15 +1,22 @@
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from wagtail.images.models import Image
 
 from home.models import HomePage
 
 from .models import RecipeIngredient, RecipePage
-from .step_import import StepPicturesError, steps_keeping_pictures
+from .picture_files import has_picture_fields
+from .step_import import (
+    StepPicturesError,
+    steps_keeping_pictures,
+    steps_with_pictures,
+)
 
 # The API passes request.user (possibly anonymous); the command passes none.
 ImportUser = AbstractBaseUser | AnonymousUser | None
@@ -36,6 +43,14 @@ class ImportResult:
     updated: list[dict] = field(default_factory=list)
 
 
+@dataclass
+class _ImportRun:
+    homepages: dict[str, HomePage]
+    user: ImportUser
+    images: Mapping[str, Image]
+    result: ImportResult
+
+
 def _summary(page: RecipePage) -> dict:
     return {
         "id": page.pk,
@@ -46,11 +61,14 @@ def _summary(page: RecipePage) -> dict:
     }
 
 
-def _apply_fields(page: RecipePage, data: dict) -> None:
-    for name in PAGE_FIELDS:
-        setattr(page, name, data[name])
-    page.slug = data["slug"]
-    page.ingredients = [RecipeIngredient(**item) for item in data["ingredients"]]
+def _apply_pictures(page: RecipePage, data: dict, images: Mapping[str, Image]) -> None:
+    """Replaces the main picture and all step pictures with the translation's."""
+    main_picture = data.get("main_picture")
+    page.main_picture = images[main_picture["file"]] if main_picture else None
+    page.steps = steps_with_pictures(data["steps"], images)
+
+
+def _keep_pictures(page: RecipePage, data: dict) -> None:
     texts = [step["text"] for step in data["steps"]]
     current = (
         page.get_latest_revision_as_object() if page.has_unpublished_changes else page
@@ -62,6 +80,17 @@ def _apply_fields(page: RecipePage, data: dict) -> None:
         raise RecipeImportError(
             {"translations": {code: [f"'{page.slug}' ({code}): {error}"]}}
         ) from error
+
+
+def _apply_fields(page: RecipePage, data: dict, images: Mapping[str, Image]) -> None:
+    for name in PAGE_FIELDS:
+        setattr(page, name, data[name])
+    page.slug = data["slug"]
+    page.ingredients = [RecipeIngredient(**item) for item in data["ingredients"]]
+    if has_picture_fields(data):
+        _apply_pictures(page, data, images)
+    else:
+        _keep_pictures(page, data)
 
 
 def _save(page: RecipePage, live: bool, user: ImportUser) -> None:
@@ -82,9 +111,8 @@ def _save(page: RecipePage, live: bool, user: ImportUser) -> None:
         page.unpublish(user=user)
 
 
-def _import_group(
-    group: dict, homepages: dict, result: ImportResult, user: ImportUser
-) -> None:
+def _import_group(group: dict, run: _ImportRun) -> None:
+    homepages, user, result = run.homepages, run.user, run.result
     translations = group["translations"]
     existing = {
         code: RecipePage.objects.child_of(homepages[code])
@@ -139,7 +167,7 @@ def _import_group(
                 translation_key=translation_key,
                 live=False,
             )
-            _apply_fields(page, data)
+            _apply_fields(page, data, run.images)
             homepages[code].add_child(instance=page)
             _save(page, data["live"], user)
             result.created.append(_summary(page))
@@ -148,7 +176,7 @@ def _import_group(
                 raise RecipeImportError(
                     {"translations": {code: [f"You may not edit '{page.slug}'."]}}
                 )
-            _apply_fields(page, data)
+            _apply_fields(page, data, run.images)
             _save(page, data["live"], user)
             result.updated.append(_summary(page))
 
@@ -184,24 +212,30 @@ def _load_homepages(groups: list[dict]) -> dict[str, HomePage]:
     return homepages
 
 
-def import_recipes(groups: list[dict], user: ImportUser = None) -> ImportResult:
+def import_recipes(
+    groups: list[dict],
+    user: ImportUser = None,
+    images: Mapping[str, Image] | None = None,
+) -> ImportResult:
     """
     Creates or updates recipes from validated BulkUploadSerializer data.
 
     Recipes are matched by (slug, locale). Translations within a group are
     linked through a shared translation_key. The import is all-or-nothing:
     on any error the transaction is rolled back and RecipeImportError carries
-    the errors keyed by group index.
+    the errors keyed by group index. Translations with picture fields get the
+    Images that `images` maps their file names to.
     """
     homepages = _load_homepages(groups)
 
     result = ImportResult()
+    run = _ImportRun(homepages, user, images or {}, result)
     errors = {}
     with transaction.atomic():
         for index, group in enumerate(groups):
             try:
                 with transaction.atomic():
-                    _import_group(group, homepages, result, user)
+                    _import_group(group, run)
             except RecipeImportError as error:
                 errors[index] = error.errors
             except DjangoValidationError as error:
