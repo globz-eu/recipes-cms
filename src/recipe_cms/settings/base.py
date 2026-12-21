@@ -348,6 +348,8 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 
 WAGTAIL_SITE_NAME = "recipe_cms"
 WAGTAIL_ADMIN_BASE_PATH = "admin"
+# Wagtail's default, made explicit: also the per-file limit of `import_recipes --images`.
+WAGTAILIMAGES_MAX_UPLOAD_SIZE = 10 * 1024 * 1024
 
 # Search
 # https://docs.wagtail.org/en/stable/topics/search/backends.html
