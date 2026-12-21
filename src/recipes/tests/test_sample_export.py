@@ -310,3 +310,37 @@ class ExportQueryCountTests(TestCase):
         with self.assertNumQueries(len(one_recipe)):
             sample = build_sample()
         self.assertEqual(len(sample.groups), 3)
+
+
+class UnsavedFileHashTests(TestCase):
+    def create_image_without_file_hash(self, title: str) -> Image:
+        image = create_image(title)
+        Image.objects.filter(pk=image.pk).update(file_hash="")
+        image.refresh_from_db()
+        return image
+
+    def test_image_without_file_hash_is_named_by_its_hash_and_not_saved(self):
+        image = self.create_image_without_file_hash("dish")
+        create_translation("pancakes", include_in_sample=True, main_picture=image)
+
+        with CaptureQueriesContext(connection) as queries:
+            picture = translations_of(build_sample(), "pancakes")["en"]["main_picture"]
+
+        image.refresh_from_db()
+        self.assertEqual(image.file_hash, "")
+        self.assertRegex(picture["file"], r"^[0-9a-f]{40}\.png$")
+        self.assertFalse(
+            [q for q in queries.captured_queries if q["sql"].startswith("UPDATE")]
+        )
+
+    def test_unreadable_original_without_file_hash_is_left_out_with_a_warning(self):
+        image = self.create_image_without_file_hash("dish")
+        image.file.storage.delete(image.file.name)
+        create_translation("pancakes", include_in_sample=True, main_picture=image)
+
+        with self.assertLogs("recipes.sample_export", "WARNING") as logs:
+            sample = build_sample()
+
+        self.assertIsNone(translations_of(sample, "pancakes")["en"]["main_picture"])
+        self.assertEqual(sample.images, {})
+        self.assertIn(str(image.pk), logs.output[0])

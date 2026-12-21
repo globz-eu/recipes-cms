@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import groupby
@@ -6,11 +7,14 @@ from typing import Any
 
 from django.db.models import Q
 from wagtail.images.models import Image
+from wagtail.utils.file import hash_filelike
 
 from .models import RecipeIngredient, RecipePage
 from .picture_files import picture_file_name
-from .picture_serializers import step_image_ids
+from .picture_serializers import UNREADABLE_IMAGE_ERRORS, step_image_ids
 from .sample_links import unlink_internal_links
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -43,14 +47,21 @@ def _live_pages(translation_keys: list[str]) -> list[RecipePage]:
     )
 
 
-def _file_name(image: Image) -> str:
-    return picture_file_name(
-        image.get_file_hash(), Path(image.file.name).suffix.lower()
-    )
+def _file_hash(image: Image) -> str:
+    """The stored hash, or one computed from the original without saving it (production is read-only)."""
+    if image.file_hash:
+        return image.file_hash
+    with image.open_file() as original:
+        return hash_filelike(original)
 
 
-def _picture(image: Image, images_by_file: dict[str, Image]) -> dict[str, str]:
-    file_name = _file_name(image)
+def _picture(image: Image, images_by_file: dict[str, Image]) -> dict[str, str] | None:
+    try:
+        file_hash = _file_hash(image)
+    except UNREADABLE_IMAGE_ERRORS:
+        logger.warning("Left out image %s: its file cannot be read", image.pk)
+        return None
+    file_name = picture_file_name(file_hash, Path(image.file.name).suffix.lower())
     images_by_file[file_name] = image
     return {"file": file_name, "title": image.title, "alt": image.description}
 
@@ -73,10 +84,9 @@ def _step(
     for raw_picture in step["value"]["pictures"]:
         value = raw_picture["value"]
         image = step_images.get(value.get("image"))
-        if image is not None:
-            pictures.append(
-                {**_picture(image, images_by_file), "caption": value.get("caption", "")}
-            )
+        picture = None if image is None else _picture(image, images_by_file)
+        if picture is not None:
+            pictures.append({**picture, "caption": value.get("caption", "")})
     return {
         "text": unlink_internal_links(step["value"].get("text", "")),
         "pictures": pictures,
