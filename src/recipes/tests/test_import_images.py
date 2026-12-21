@@ -18,7 +18,10 @@ from recipes.image_import import import_recipes_with_images
 from recipes.importer import RecipeImportError
 from recipes.models import RecipePage
 from recipes.serializers import BulkUploadSerializer
-from recipes.tests.picture_fixtures import step_pictures_of
+from recipes.tests.picture_fixtures import (
+    create_recipe_with_pictures,
+    step_pictures_of,
+)
 
 
 def png_bytes(colour: str) -> bytes:
@@ -136,6 +139,22 @@ class ImageCreationTests(ImportWithImagesTestCase):
         self.assertEqual(media_files(), files_before)
         self.assertEqual([summary["id"] for summary in result.updated], [page_id])
         self.assertEqual(result.created, [])
+
+    def test_groups_without_pictures_keep_existing_pictures_by_position(self):
+        create_recipe_with_pictures("pancakes")
+        self.write_archive({})
+
+        steps = [{"text": "<p>Mix.</p>"}, {"text": "<p>Fry.</p>"}]
+
+        self.import_groups(
+            [{"translations": {"en": translation("pancakes", steps=steps)}}]
+        )
+
+        page = RecipePage.objects.get(slug="pancakes")
+        self.assertEqual(page.main_picture.title, "dish")
+        self.assertEqual(
+            step_pictures_of(page), [[("step-1", "Mix")], [("step-2", "Fry")]]
+        )
 
 
 class ImportFailureTests(ImportWithImagesTestCase):
