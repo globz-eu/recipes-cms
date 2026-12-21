@@ -8,6 +8,7 @@ from wagtail.models import Locale, Page
 from wagtail.test.utils import WagtailPageTestCase
 
 from home.models import HomePage
+from recipes.models import RecipePage
 
 User = get_user_model()
 
@@ -245,5 +246,19 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
             homepage.copy(
                 to=Page.objects.get(pk=1), update_attrs={"slug": "another"}
             )
+
+        self.assert_one_homepage_per_locale()
+
+    def test_translating_recipe_with_another_homepage_is_invalid(self):
+        english = HomePage.objects.get(locale__language_code="en")
+        dutch = Locale.objects.get(language_code="nl")
+        HomePage.objects.get(locale=dutch).delete()
+        Page.objects.get(pk=1).add_child(
+            instance=HomePage(title="Thuis", slug="thuis", locale=dutch)
+        )
+        recipe = english.add_child(instance=RecipePage(title="Soup", slug="soup"))
+
+        with self.assertRaises(ValidationError):
+            recipe.copy_for_translation(dutch, copy_parents=True)
 
         self.assert_one_homepage_per_locale()
