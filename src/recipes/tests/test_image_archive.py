@@ -107,3 +107,11 @@ class ExtractPicturesTests(SimpleTestCase):
         self.write_archive({name: content})
 
         self.assert_fails_naming(name, {name})
+
+    def test_file_that_is_not_a_zip_archive_fails_naming_it(self):
+        self.archive_path.write_bytes(b"not a zip archive")
+
+        self.assert_fails_naming("images.zip", {PNG_NAME})
+
+    def test_missing_archive_fails_naming_it(self):
+        self.assert_fails_naming("images.zip", {PNG_NAME})

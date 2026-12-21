@@ -70,12 +70,21 @@ def _validate_image(path: Path) -> None:
             raise ImageArchiveError(path.name, " ".join(err.messages)) from err
 
 
+def _open_archive(archive_path: Path) -> ZipFile:
+    try:
+        return ZipFile(archive_path)
+    except (OSError, BadZipFile) as err:
+        raise ImageArchiveError(
+            archive_path.name, f"cannot open the image archive ({err})"
+        ) from err
+
+
 def extract_pictures(
     archive_path: Path, names: Set[str], directory: Path
 ) -> dict[str, Path]:
     """Extract exactly the named, verified images into directory; map each name to its path."""
     max_bytes: int = settings.WAGTAILIMAGES_MAX_UPLOAD_SIZE
-    with ZipFile(archive_path) as archive:
+    with _open_archive(archive_path) as archive:
         members = archive.infolist()
         for member in members:
             _check_member(member, names, max_bytes)
