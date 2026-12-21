@@ -1,6 +1,6 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from rest_framework import status
@@ -203,7 +203,9 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
     """
 
     def assert_one_homepage_per_locale(self):
-        language_codes = HomePage.objects.values_list("locale__language_code", flat=True)
+        language_codes = HomePage.objects.values_list(
+            "locale__language_code", flat=True
+        )
         self.assertCountEqual(language_codes, ["en", "de", "fr", "nl"])
 
     def test_each_locale_has_exactly_one_homepage(self):
@@ -234,9 +236,7 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
         homepage = HomePage.objects.get(locale__language_code="en")
 
         with self.assertRaises(ValidationError):
-            homepage.create_alias(
-                parent=Page.objects.get(pk=1), update_slug="another"
-            )
+            homepage.create_alias(parent=Page.objects.get(pk=1), update_slug="another")
 
         self.assert_one_homepage_per_locale()
 
@@ -244,9 +244,7 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
         homepage = HomePage.objects.get(locale__language_code="en")
 
         with self.assertRaises(ValidationError):
-            homepage.copy(
-                to=Page.objects.get(pk=1), update_attrs={"slug": "another"}
-            )
+            homepage.copy(to=Page.objects.get(pk=1), update_attrs={"slug": "another"})
 
         self.assert_one_homepage_per_locale()
 
