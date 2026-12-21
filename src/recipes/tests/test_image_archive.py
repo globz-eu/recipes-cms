@@ -3,7 +3,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from django.test import SimpleTestCase, override_settings
 from wagtail.images.tests.utils import get_test_image_file
@@ -115,3 +115,15 @@ class ExtractPicturesTests(SimpleTestCase):
 
     def test_missing_archive_fails_naming_it(self):
         self.assert_fails_naming("images.zip", {PNG_NAME})
+
+    def test_corrupt_compressed_member_fails_naming_it(self):
+        content = b"compressible " * 1000
+        name = hashed_name(content)
+        with ZipFile(self.archive_path, "w", ZIP_DEFLATED) as archive:
+            archive.writestr(name, content)
+        archive_bytes = bytearray(self.archive_path.read_bytes())
+        data_start = 30 + len(name)
+        archive_bytes[data_start : data_start + 8] = b"\xff" * 8
+        self.archive_path.write_bytes(archive_bytes)
+
+        self.assert_fails_naming(name, {name})

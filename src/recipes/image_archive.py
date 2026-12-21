@@ -3,6 +3,7 @@ from collections.abc import Set
 from pathlib import Path
 from typing import IO
 from zipfile import BadZipFile, ZipFile, ZipInfo
+from zlib import error as ZlibError
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -12,6 +13,13 @@ from wagtail.images.fields import WagtailImageField
 from recipes.picture_files import PICTURE_FILE_PATTERN
 
 _CHUNK_BYTES = 64 * 1024
+_UNREADABLE_MEMBER_ERRORS = (
+    BadZipFile,
+    ZlibError,
+    EOFError,
+    RuntimeError,
+    NotImplementedError,
+)
 
 
 class ImageArchiveError(Exception):
@@ -56,8 +64,8 @@ def _extract_member(
     try:
         with archive.open(member) as source, path.open("wb") as target:
             content_hash = _copy_hashed(source, target, name, max_bytes)
-    except BadZipFile as err:
-        raise ImageArchiveError(name, f"corrupt archive member ({err})") from err
+    except _UNREADABLE_MEMBER_ERRORS as err:
+        raise ImageArchiveError(name, f"unreadable archive member ({err})") from err
     if content_hash != Path(name).stem:
         raise ImageArchiveError(name, "content hash differs from the file name")
 
