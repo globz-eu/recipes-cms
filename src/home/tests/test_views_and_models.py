@@ -227,3 +227,23 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
     def test_existing_homepages_are_valid(self):
         for homepage in HomePage.objects.all():
             homepage.clean()
+
+    def test_alias_of_homepage_at_root_is_invalid(self):
+        homepage = HomePage.objects.get(locale__language_code="en")
+
+        with self.assertRaises(ValidationError):
+            homepage.create_alias(
+                parent=Page.objects.get(pk=1), update_slug="another"
+            )
+
+        self.assert_one_homepage_per_locale()
+
+    def test_copy_of_homepage_to_root_is_invalid(self):
+        homepage = HomePage.objects.get(locale__language_code="en")
+
+        with self.assertRaises(ValidationError):
+            homepage.copy(
+                to=Page.objects.get(pk=1), update_attrs={"slug": "another"}
+            )
+
+        self.assert_one_homepage_per_locale()
