@@ -11,7 +11,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from recipes.importer import import_recipes
-from recipes.models import RecipePage
+from recipes.models import MAX_PICTURES_PER_STEP, RecipePage
 from recipes.picture_files import (
     PICTURE_FILE_PATTERN,
     has_picture_fields,
@@ -116,6 +116,14 @@ class SerializerPictureInputTests(SimpleTestCase):
     def test_bad_file_name_is_rejected(self):
         serializer = BulkUploadSerializer(
             data=payload(main_picture={"file": "../x.png", "title": "Dish"})
+        )
+
+        self.assertFalse(serializer.is_valid())
+
+    def test_too_many_step_pictures_are_rejected(self):
+        pictures = [PICTURE] * (MAX_PICTURES_PER_STEP + 1)
+        serializer = BulkUploadSerializer(
+            data=payload(steps=[{"text": "<p>Mix.</p>", "pictures": pictures}])
         )
 
         self.assertFalse(serializer.is_valid())

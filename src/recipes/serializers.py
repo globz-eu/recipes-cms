@@ -10,7 +10,13 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 from wagtail.admin.rich_text.converters.editor_html import EditorHTMLConverter
 
-from .models import MAX_STEPS, STEP_TEXT_FEATURES, RecipeIngredient, RecipePage
+from .models import (
+    MAX_PICTURES_PER_STEP,
+    MAX_STEPS,
+    STEP_TEXT_FEATURES,
+    RecipeIngredient,
+    RecipePage,
+)
 from .picture_files import PICTURE_FILE_PATTERN, picture_field_names
 from .picture_serializers import MainPictureField, StepsField
 
@@ -99,7 +105,11 @@ class StepPictureInputSerializer(PictureInputSerializer):
 class StepInputSerializer(serializers.Serializer):
     text = serializers.CharField(allow_blank=True)
     # No default on the picture fields: absence means "keep the existing pictures".
-    pictures = serializers.ListField(child=StepPictureInputSerializer(), required=False)
+    pictures = serializers.ListField(
+        child=StepPictureInputSerializer(),
+        required=False,
+        max_length=MAX_PICTURES_PER_STEP,
+    )
 
     def validate_text(self, value: str) -> str:
         return _sanitize_rich_text(value, STEP_TEXT_FEATURES)

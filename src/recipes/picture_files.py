@@ -27,7 +27,7 @@ def has_picture_fields(translation: Mapping[str, Any]) -> bool:
     return bool(picture_field_names(translation))
 
 
-def _pictures_of(translation: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
+def _named_pictures(translation: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
     if translation.get("main_picture"):
         yield translation["main_picture"]
     for step in translation.get("steps", []):
@@ -40,7 +40,7 @@ def picture_entries(
     """Every picture entry of the validated recipe groups, in input order."""
     for group in groups:
         for translation in group["translations"].values():
-            yield from _pictures_of(translation)
+            yield from _named_pictures(translation)
 
 
 def picture_file_names(groups: Iterable[Mapping[str, Any]]) -> set[str]:
