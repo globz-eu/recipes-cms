@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from wagtail.images.utils import get_allowed_image_extensions
@@ -34,11 +34,15 @@ def _pictures_of(translation: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
         yield from step.get("pictures", [])
 
 
+def picture_entries(
+    groups: Iterable[Mapping[str, Any]],
+) -> Iterator[Mapping[str, Any]]:
+    """Every picture entry of the validated recipe groups, in input order."""
+    for group in groups:
+        for translation in group["translations"].values():
+            yield from _pictures_of(translation)
+
+
 def picture_file_names(groups: Iterable[Mapping[str, Any]]) -> set[str]:
     """All archive file names the validated recipe groups refer to."""
-    return {
-        picture["file"]
-        for group in groups
-        for translation in group["translations"].values()
-        for picture in _pictures_of(translation)
-    }
+    return {picture["file"] for picture in picture_entries(groups)}
