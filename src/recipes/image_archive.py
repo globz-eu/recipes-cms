@@ -1,4 +1,5 @@
 import hashlib
+from collections import Counter
 from collections.abc import Set
 from pathlib import Path
 from typing import IO
@@ -94,9 +95,13 @@ def extract_pictures(
     max_bytes: int = settings.WAGTAILIMAGES_MAX_UPLOAD_SIZE
     with _open_archive(archive_path) as archive:
         members = archive.infolist()
+        member_names = [member.filename for member in members]
         for member in members:
             _check_member(member, names, max_bytes)
-        missing_names = names - {member.filename for member in members}
+        for name, count in Counter(member_names).items():
+            if count > 1:
+                raise ImageArchiveError(name, "file is repeated in the image archive")
+        missing_names = names - set(member_names)
         if missing_names:
             raise ImageArchiveError(
                 min(missing_names), "file is missing from the image archive"

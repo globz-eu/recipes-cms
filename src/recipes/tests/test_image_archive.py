@@ -61,6 +61,14 @@ class ExtractPicturesTests(SimpleTestCase):
         self.assert_fails_naming(extra_name, {PNG_NAME})
         self.assertEqual(list(self.target.iterdir()), [])
 
+    def test_repeated_member_fails_before_extracting(self):
+        with ZipFile(self.archive_path, "w") as archive, self.assertWarns(UserWarning):
+            archive.writestr(PNG_NAME, PNG_BYTES)
+            archive.writestr(PNG_NAME, PNG_BYTES)
+
+        self.assert_fails_naming(PNG_NAME, {PNG_NAME})
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_name_not_matching_the_pattern_fails(self):
         self.write_archive({"dish.png": PNG_BYTES})
 
