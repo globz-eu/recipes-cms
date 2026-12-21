@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
@@ -8,6 +9,7 @@ from wagtail.models import Locale, Page
 from wagtail.test.utils import WagtailPageTestCase
 
 from home.models import HomePage
+from recipes.models import RecipePage
 
 User = get_user_model()
 
@@ -200,6 +202,15 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
     There is exactly one homepage per locale.
     """
 
+    def assert_one_homepage_per_locale(self):
+        language_codes = HomePage.objects.values_list(
+            "locale__language_code", flat=True
+        )
+        self.assertCountEqual(language_codes, ["en", "de", "fr", "nl"])
+
+    def test_each_locale_has_exactly_one_homepage(self):
+        self.assert_one_homepage_per_locale()
+
     def test_second_homepage_in_same_locale_is_invalid(self):
         existing = HomePage.objects.get(locale__language_code="de")
         duplicate = HomePage(title="Another", slug="another", locale=existing.locale)
@@ -220,3 +231,38 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
     def test_existing_homepages_are_valid(self):
         for homepage in HomePage.objects.all():
             homepage.clean()
+
+    def test_alias_of_homepage_at_root_is_invalid(self):
+        homepage = HomePage.objects.get(locale__language_code="en")
+
+        with self.assertRaises(ValidationError):
+            homepage.create_alias(parent=Page.objects.get(pk=1), update_slug="another")
+
+        self.assert_one_homepage_per_locale()
+
+    def test_copy_of_homepage_to_root_is_invalid(self):
+        homepage = HomePage.objects.get(locale__language_code="en")
+
+        with self.assertRaises(ValidationError):
+            homepage.copy(to=Page.objects.get(pk=1), update_attrs={"slug": "another"})
+
+        self.assert_one_homepage_per_locale()
+
+    def test_translating_recipe_with_another_homepage_is_invalid(self):
+        english = HomePage.objects.get(locale__language_code="en")
+        dutch = Locale.objects.get(language_code="nl")
+        HomePage.objects.get(locale=dutch).delete()
+        Page.objects.get(pk=1).add_child(
+            instance=HomePage(title="Thuis", slug="thuis", locale=dutch)
+        )
+        recipe = english.add_child(instance=RecipePage(title="Soup", slug="soup"))
+
+        with self.assertRaises(ValidationError):
+            recipe.copy_for_translation(dutch, copy_parents=True)
+
+        self.assert_one_homepage_per_locale()
+
+    def test_content_languages_are_the_four_with_homepages(self):
+        language_codes = [code for code, _ in settings.WAGTAIL_CONTENT_LANGUAGES]
+
+        self.assertCountEqual(language_codes, ["en", "de", "fr", "nl"])
