@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,8 @@ from .image_archive import extract_pictures
 from .importer import ImportResult, import_recipes
 from .picture_files import picture_entries
 
+logger = logging.getLogger(__name__)
+
 
 def _first_picture_by_file(groups: list[dict]) -> dict[str, Mapping[str, Any]]:
     """Per file name, the first picture entry naming it; it gives a new image's title and alt."""
@@ -21,17 +24,23 @@ def _first_picture_by_file(groups: list[dict]) -> dict[str, Mapping[str, Any]]:
     return pictures
 
 
-def _create_image(path: Path, picture: Mapping[str, Any]) -> Image:
+def _create_image(
+    path: Path, picture: Mapping[str, Any], new_images: list[Image]
+) -> Image:
+    """Store the file, recording it in new_images before the row insert so a failed insert is cleaned up."""
+    image = Image(
+        title=picture["title"],
+        description=picture["alt"],
+        collection=Collection.get_first_root_node(),
+        # The archive checks guarantee the name is the content's sha1
+        file_hash=path.stem,
+        file_size=path.stat().st_size,
+    )
     with path.open("rb") as image_file:
-        return Image.objects.create(
-            title=picture["title"],
-            description=picture["alt"],
-            file=File(image_file, name=path.name),
-            collection=Collection.get_first_root_node(),
-            # The archive checks guarantee the name is the content's sha1
-            file_hash=path.stem,
-            file_size=path.stat().st_size,
-        )
+        image.file.save(path.name, File(image_file), save=False)
+    new_images.append(image)
+    image.save()
+    return image
 
 
 def _images_for(
@@ -44,10 +53,17 @@ def _images_for(
     for name, path in paths.items():
         image = Image.objects.filter(file_hash=path.stem).first()
         if image is None:
-            image = _create_image(path, pictures[name])
-            new_images.append(image)
+            image = _create_image(path, pictures[name], new_images)
         images[name] = image
     return images
+
+
+def _delete_stored_files(images: list[Image]) -> None:
+    for image in images:
+        try:
+            image.file.delete(save=False)
+        except Exception:
+            logger.exception("Could not delete stored image file %s", image.file.name)
 
 
 def import_recipes_with_images(groups: list[dict], archive_path: Path) -> ImportResult:
@@ -64,6 +80,5 @@ def import_recipes_with_images(groups: list[dict], archive_path: Path) -> Import
                 images = _images_for(paths, pictures, new_images)
                 return import_recipes(groups, images=images)
         except BaseException:
-            for image in new_images:
-                image.file.delete(save=False)
+            _delete_stored_files(new_images)
             raise
