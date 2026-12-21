@@ -94,6 +94,25 @@ class ExportCommandTests(TestCase):
         self.assertEqual(self.json_path.read_text(), "old")
         self.assertEqual([p.name for p in self.directory.iterdir()], ["recipes.json"])
 
+    def test_failed_json_move_removes_the_already_moved_archive(self):
+        create_ticked_pancakes()
+        original_replace = Path.replace
+
+        def replace_unless_json(source: Path, target: Path) -> Path:
+            if target == self.json_path:
+                raise OSError("cannot move json")
+            return original_replace(source, target)
+
+        with (
+            patch.object(
+                Path, "replace", autospec=True, side_effect=replace_unless_json
+            ),
+            self.assertRaises(OSError),
+        ):
+            self.export()
+
+        self.assertEqual(list(self.directory.iterdir()), [])
+
     def test_export_passes_the_bulk_upload_serializer(self):
         create_ticked_pancakes()
 
