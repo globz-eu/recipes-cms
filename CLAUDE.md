@@ -42,8 +42,10 @@ Wagtail i18n with `en` (default), `de`, `fr`, `nl`. Each locale has its own Home
 
 ### Bulk import (`recipes/importer.py`)
 
-- Recipes match by `(slug, locale)`; existing pages get new ingredients and step texts, while the main picture and step pictures are kept (by position, see `step_import.py`), new ones are created under the locale's HomePage.
+- Recipes match by `(slug, locale)`; existing pages get new ingredients and step texts, while the main picture and step pictures are kept by position (see `step_import.py`) unless the translation has picture fields, which replace them; new ones are created under the locale's HomePage.
 - All-or-nothing: an outer `transaction.atomic()` wraps per-group savepoints; errors are collected per group index, then everything is rolled back and `RecipeImportError` raised.
+- Pictures: picture fields are rejected by the API and accepted by `import_recipes --images <zip>` (`image_import.py`, `image_archive.py`); images are matched by `file_hash`, and an archive or recipe error leaves no pages, image rows or stored files.
+- `export_recipes <json> <zip>` writes the recipes ticked `include_in_sample` (`sample_export.py`, `sample_files.py`) in the same format, so the pair round-trips through `import_recipes --images`.
 - With a user (API), Wagtail page permissions apply and users who can't publish leave a draft revision; the command passes no user and skips checks.
 - Edits go through `save_revision` then `publish`/`unpublish`, keeping revision history.
 

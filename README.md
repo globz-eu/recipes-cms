@@ -142,7 +142,7 @@ Each entry groups the language versions of one recipe (max. 500 entries; a top-l
 ```
 
 - Locale keys must be one of `en`, `de`, `fr`, `nl`. Only `title` is required; `slug` defaults to the slugified title and `live` to `true`.
-- Recipes are matched by slug and locale: existing ones are updated (all fields, the ingredient list and the step texts are replaced), new ones are created. The payload has no picture fields: updates keep the main picture, and step N keeps step N's pictures; pictures of dropped steps move to the new last step. An update is rejected when it would remove all steps of a recipe with step pictures (a missing `steps` key counts as `[]`) or leave more than 10 pictures on the last step.
+- Recipes are matched by slug and locale: existing ones are updated (all fields, the ingredient list and the step texts are replaced), new ones are created. Without picture fields, updates keep the main picture, and step N keeps step N's pictures; pictures of dropped steps move to the new last step. An update is rejected when it would remove all steps of a recipe with step pictures (a missing `steps` key counts as `[]`) or leave more than 10 pictures on the last step.
 - `steps` takes at most 50 entries; step text is sanitized to the admin's rich text features, so image embeds are stripped. A `preparation` key is rejected with a hint to use `steps`. Translations in one entry share a `translation_key`, so they appear as translations of each other in the Wagtail admin.
 - Wagtail page permissions apply: users who may not publish (the default Editors group) get draft revisions for a moderator to publish; `live` in the response shows the result.
 - The upload is all-or-nothing: on any error nothing is written and the response is `400` with errors keyed by entry index and locale.
@@ -154,6 +154,22 @@ The same file can be imported from the command line (no permission checks; pages
 ```bash
 $DEV_STACK compose exec wagtail python manage.py import_recipes recipes.json
 ```
+
+Picture fields (`main_picture`, `null` or an object, and per step `pictures`, a list) are accepted only by the command `import_recipes --images`; the API answers `400` naming the field. A picture is `{"file": "<sha1 hex>.<ext>", "title": "...", "alt": "..."}` (`alt` defaults to `""`; step pictures also take `"caption"`, default `""`), where `file` is the name of a member of the zip archive. A translation with any picture field replaces its main picture and all step pictures with the JSON's (a missing `main_picture` means none, a step without `pictures` has none). Images are matched by the sha1 of their content: an existing image with the same hash is reused unchanged, new ones go to the root collection with the title and `alt` as description. The import fails, writing nothing, when the archive cannot be opened, lacks a named file, holds an extra member, a member with a bad name or path, whose content does not match its name, over `WAGTAILIMAGES_MAX_UPLOAD_SIZE` (10 MiB) or that is not a valid image.
+
+```bash
+$DEV_STACK compose exec wagtail python manage.py import_recipes recipes.json --images images.zip
+```
+
+#### Sample data export
+
+Editors tick "include in sample data" on a recipe (draft or published); the flag is never exported. The command writes every ticked recipe with all its live translations, and the pictures they name, for testing in staging or populating a dev environment (there is no API for it):
+
+```bash
+$DEV_STACK compose exec wagtail python manage.py export_recipes recipes.json images.zip
+```
+
+Both files are written at the end, so a failure leaves nothing at the given paths; with no ticked recipe that has a live translation the command fails with a message. Exported content is the live version, internal page and document links in step text become their link text, `quantity` is a decimal string, and an image whose original cannot be read is left out with a warning. The pair imports with `import_recipes recipes.json --images images.zip`.
 
 ## Development
 
