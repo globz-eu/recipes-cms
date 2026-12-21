@@ -1,5 +1,8 @@
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from wagtail.images.models import Image
 
 from .models import MAX_PICTURES_PER_STEP
 
@@ -57,3 +60,30 @@ def steps_keeping_pictures(current_raw: Iterable[dict], texts: list[str]) -> lis
             )
         steps[-1]["value"]["pictures"] = last_pictures
     return steps
+
+
+def steps_with_pictures(
+    steps: Iterable[Mapping[str, Any]], images: Mapping[str, Image]
+) -> list[dict]:
+    """
+    Raw steps data from validated steps, with new block ids and exactly the
+    pictures each step names; a step without "pictures" has none.
+    """
+    return [
+        _step(
+            str(uuid.uuid4()),
+            step["text"],
+            [
+                {
+                    "type": "item",
+                    "id": str(uuid.uuid4()),
+                    "value": {
+                        "image": images[picture["file"]].pk,
+                        "caption": picture["caption"],
+                    },
+                }
+                for picture in step.get("pictures", [])
+            ],
+        )
+        for step in steps
+    ]
