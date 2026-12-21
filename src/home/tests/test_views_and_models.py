@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 from rest_framework import status
@@ -262,3 +263,8 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
             recipe.copy_for_translation(dutch, copy_parents=True)
 
         self.assert_one_homepage_per_locale()
+
+    def test_content_languages_are_the_four_with_homepages(self):
+        language_codes = [code for code, _ in settings.WAGTAIL_CONTENT_LANGUAGES]
+
+        self.assertCountEqual(language_codes, ["en", "de", "fr", "nl"])
