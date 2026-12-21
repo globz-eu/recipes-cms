@@ -6,6 +6,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError
 
 from recipes.importer import RecipeImportError, import_recipes
+from recipes.picture_files import picture_file_names
 from recipes.serializers import BulkUploadSerializer
 
 
@@ -33,8 +34,13 @@ class Command(BaseCommand):
         serializer = BulkUploadSerializer(data=payload)
         if not serializer.is_valid():
             raise CommandError(json.dumps(serializer.errors, indent=2))
+        groups = serializer.validated_data["recipes"]
+        if picture_file_names(groups):
+            raise CommandError(
+                "The JSON names picture files; import them with --images <archive>."
+            )
         try:
-            result = import_recipes(serializer.validated_data["recipes"])
+            result = import_recipes(groups)
         except RecipeImportError as error:
             raise CommandError(
                 json.dumps(error.errors, indent=2, default=str)

@@ -11,6 +11,7 @@ from rest_framework.exceptions import APIException
 from wagtail.admin.rich_text.converters.editor_html import EditorHTMLConverter
 
 from .models import MAX_STEPS, STEP_TEXT_FEATURES, RecipeIngredient, RecipePage
+from .picture_files import PICTURE_FILE_PATTERN, picture_field_names
 from .picture_serializers import MainPictureField, StepsField
 
 MAX_UPLOAD_SIZE = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
@@ -79,8 +80,26 @@ def _sanitize_rich_text(value: str, features: list[str]) -> str:
     return converter.to_database_format(converter.from_database_format(value))
 
 
+class PictureInputSerializer(serializers.Serializer):
+    """A picture of an import, given as a file name in the images archive."""
+
+    file = serializers.RegexField(PICTURE_FILE_PATTERN)
+    title = serializers.CharField(max_length=255)
+    alt = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+
+
+class StepPictureInputSerializer(PictureInputSerializer):
+    caption = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+
+
 class StepInputSerializer(serializers.Serializer):
     text = serializers.CharField(allow_blank=True)
+    # No default on the picture fields: absence means "keep the existing pictures".
+    pictures = serializers.ListField(child=StepPictureInputSerializer(), required=False)
 
     def validate_text(self, value: str) -> str:
         return _sanitize_rich_text(value, STEP_TEXT_FEATURES)
@@ -109,6 +128,7 @@ class RecipeTranslationInputSerializer(serializers.Serializer):
         min_value=0, max_value=32767, required=False, allow_null=True, default=None
     )
     live = serializers.BooleanField(required=False, default=True)
+    main_picture = PictureInputSerializer(required=False, allow_null=True)
 
     def to_internal_value(self, data: object) -> dict[str, Any]:
         # Checked here because field validation silently drops unknown keys.
@@ -166,6 +186,19 @@ class BulkUploadSerializer(serializers.Serializer):
                 + ", ".join(f"{slug} ({code})" for code, slug in duplicates)
             )
         return value
+
+
+def picture_field_errors(groups: list) -> dict[str, list[str]]:
+    """The picture fields set in validated recipe groups, keyed by their location."""
+    message = (
+        "Pictures are not supported here; import them with import_recipes --images."
+    )
+    return {
+        f"recipes[{group_index}].translations.{code}.{name}": [message]
+        for group_index, group in enumerate(groups)
+        for code, translation in group["translations"].items()
+        for name in picture_field_names(translation)
+    }
 
 
 def load_json_upload(file: UploadedFile) -> object:
