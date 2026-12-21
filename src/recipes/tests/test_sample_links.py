@@ -29,3 +29,8 @@ class UnlinkInternalLinksTests(SimpleTestCase):
     def test_text_without_links_is_unchanged(self):
         self.assertEqual(unlink_internal_links("<p>Mix.</p>"), "<p>Mix.</p>")
         self.assertEqual(unlink_internal_links(""), "")
+
+    def test_html_without_internal_links_is_not_reserialised(self):
+        html = "<p>Mix<br>well &amp; <b>fast</b></p><p>"
+
+        self.assertEqual(unlink_internal_links(html), html)
