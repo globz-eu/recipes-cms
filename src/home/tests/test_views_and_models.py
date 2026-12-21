@@ -200,6 +200,13 @@ class HomePagePerLocaleTests(WagtailPageTestCase):
     There is exactly one homepage per locale.
     """
 
+    def assert_one_homepage_per_locale(self):
+        language_codes = HomePage.objects.values_list("locale__language_code", flat=True)
+        self.assertCountEqual(language_codes, ["en", "de", "fr", "nl"])
+
+    def test_each_locale_has_exactly_one_homepage(self):
+        self.assert_one_homepage_per_locale()
+
     def test_second_homepage_in_same_locale_is_invalid(self):
         existing = HomePage.objects.get(locale__language_code="de")
         duplicate = HomePage(title="Another", slug="another", locale=existing.locale)
